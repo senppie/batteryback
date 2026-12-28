@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct MyApp: App {
+struct OldMacBattApp: App {
     #if os(macOS)
     @State private var batteryMonitor = BatteryMonitor()
     @State private var launchAtLogin = LaunchAtLoginManager()
@@ -25,7 +25,7 @@ struct MyApp: App {
                 useStatusColors: useStatusColors
             )
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
         #else
         WindowGroup {
             ContentView()

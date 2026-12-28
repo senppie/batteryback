@@ -47,6 +47,26 @@ struct BatteryState: Equatable {
         return "Battery Power"
     }
 
+    var timeStatusDescription: String? {
+        guard hasBattery else { return nil }
+
+        if isCharging {
+            if let minutes = timeToFullMinutes, minutes > 0 {
+                return "\(Self.formatDuration(minutes)) until full"
+            }
+            return "Charging"
+        }
+
+        if isPluggedIn {
+            return isCharged || percentage >= 100 ? "Fully Charged" : "Not Charging"
+        }
+
+        if let minutes = timeToEmptyMinutes, minutes > 0 {
+            return "\(Self.formatDuration(minutes)) remaining"
+        }
+        return nil
+    }
+
     var accessibilitySummary: String {
         guard hasBattery else {
             return "No battery"
@@ -109,7 +129,16 @@ final class BatteryMonitor {
     }
 
     func openMenuBarSettings() {
-        openSystemSettings(urlString: "x-apple.systempreferences:com.apple.MenuBar-Settings.extension")
+        let urls = [
+            "x-apple.systempreferences:com.apple.MenuBar-Settings.extension",
+            "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension",
+            "x-apple.systempreferences:"
+        ]
+        for urlString in urls {
+            if let url = URL(string: urlString), NSWorkspace.shared.open(url) {
+                return
+            }
+        }
     }
 
     private func startMonitoring() {
