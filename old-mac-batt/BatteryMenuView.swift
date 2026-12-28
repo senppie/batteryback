@@ -69,6 +69,8 @@ struct BatteryMenuView: View {
 }
 
 private struct BatteryMenuContent: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     let state: BatteryState
     @Binding var showPercentage: Bool
     @Binding var percentagePlacementRaw: String
@@ -144,10 +146,14 @@ private struct BatteryMenuContent: View {
 
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 Text("Battery")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.primary)
+
+                if state.hasBattery && state.isLowPowerMode {
+                    lowPowerBadge
+                }
 
                 Spacer()
 
@@ -161,44 +167,35 @@ private struct BatteryMenuContent: View {
 
             if state.hasBattery {
                 VStack(alignment: .leading, spacing: 2) {
-                    if let capacity = state.capacityDescription {
-                        HStack(spacing: 6) {
-                            Text(capacity)
-                                .font(.system(size: 12.5, weight: .regular))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-
-                            Spacer(minLength: 4)
-
-                            if state.isLowPowerMode {
-                                lowPowerBadge
-                            }
-                        }
+                    if let current = state.currentCapacityMAh {
+                        inlineDetailLine("Current Capacity: \(current.formatted()) mAh")
                     }
 
-                    HStack(spacing: 6) {
-                        Text("Power Source: \(state.powerSourceLabel)")
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(.secondary)
-
-                        if state.isLowPowerMode && state.capacityDescription == nil {
-                            Spacer(minLength: 4)
-                            lowPowerBadge
-                        }
+                    if let max = state.maxCapacityMAh {
+                        inlineDetailLine("Maximum Capacity: \(max.formatted()) mAh")
                     }
+
+                    if let design = state.designCapacityMAh {
+                        inlineDetailLine("Design Capacity: \(design.formatted()) mAh")
+                    }
+
+                    inlineDetailLine("Power Source: \(state.powerSourceLabel)")
                 }
 
                 detailsCard
                     .padding(.top, 5)
             } else {
-                Text("No Battery Detected")
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundStyle(.secondary)
-                Text("Power Source: Power Adapter")
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundStyle(.secondary)
+                inlineDetailLine("No Battery Detected")
+                inlineDetailLine("Power Source: Power Adapter")
             }
         }
+    }
+
+    private func inlineDetailLine(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12.5, weight: .regular))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
     }
 
     private var lowPowerBadge: some View {
@@ -414,13 +411,20 @@ private struct BatteryMenuContent: View {
             .padding(.horizontal, 12)
     }
 
+    private var hoverFillColor: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.12)
+            : Color.black.opacity(0.08)
+    }
+
     private func actionRow(
         id: String,
         title: String,
         shortcut: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let isHovered = hoveredRow == id
+        return Button(action: action) {
             HStack(spacing: 8) {
                 Text(title)
                     .font(.system(size: 13, weight: .regular))
@@ -434,14 +438,14 @@ private struct BatteryMenuContent: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                hoveredRow == id ? Color.primary.opacity(0.10) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                isHovered ? hoverFillColor : Color.clear,
+                in: Capsule()
             )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { isHovering in
@@ -468,9 +472,11 @@ private struct BatteryMenuContent: View {
             cycleCount: 64,
             healthPercent: 98,
             currentCapacityMAh: 3990,
-            maxCapacityMAh: 5143
+            maxCapacityMAh: 5143,
+            designCapacityMAh: 5263
         ),
-        showChargingControls: true
+        showChargingControls: true,
+        initialHoverRow: "menubar-settings"
     )
     .preferredColorScheme(.dark)
 }
@@ -487,9 +493,11 @@ private struct BatteryMenuContent: View {
             healthPercent: 95,
             adapterWatts: 70,
             currentCapacityMAh: 2450,
-            maxCapacityMAh: 5100
+            maxCapacityMAh: 5100,
+            designCapacityMAh: 5263
         ),
-        showChargingControls: true
+        showChargingControls: true,
+        initialHoverRow: "battery-settings"
     )
     .preferredColorScheme(.dark)
 }
@@ -504,7 +512,17 @@ private struct BatteryMenuPreviewHost: View {
     @State private var launchAtLogin = false
     @State private var optimizedCharging = true
     @State private var chargeLimit: Double = 80
-    @State private var hoveredRow: String? = "battery-settings"
+    @State private var hoveredRow: String?
+
+    init(
+        state: BatteryState,
+        showChargingControls: Bool,
+        initialHoverRow: String? = "menubar-settings"
+    ) {
+        self.state = state
+        self.showChargingControls = showChargingControls
+        self._hoveredRow = State(initialValue: initialHoverRow)
+    }
 
     var body: some View {
         BatteryMenuContent(

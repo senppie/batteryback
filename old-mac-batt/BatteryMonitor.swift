@@ -18,6 +18,7 @@ struct BatteryState: Equatable {
     var adapterWatts: Int?
     var currentCapacityMAh: Int?
     var maxCapacityMAh: Int?
+    var designCapacityMAh: Int?
     var hasBattery: Bool = true
 
     var powerSourceLabel: String {
@@ -258,6 +259,7 @@ final class BatteryMonitor {
                 adapterWatts: isPluggedIn ? adapterWatts : nil,
                 currentCapacityMAh: details.currentCapacityMAh,
                 maxCapacityMAh: details.maxCapacityMAh,
+                designCapacityMAh: details.designCapacityMAh,
                 hasBattery: true
             )
         }
@@ -278,14 +280,15 @@ final class BatteryMonitor {
         cycleCount: Int?,
         healthPercent: Int?,
         currentCapacityMAh: Int?,
-        maxCapacityMAh: Int?
+        maxCapacityMAh: Int?,
+        designCapacityMAh: Int?
     ) {
         let service = IOServiceGetMatchingService(
             kIOMainPortDefault,
             IOServiceMatching("AppleSmartBattery")
         )
         guard service != 0 else {
-            return (nil, nil, nil, nil)
+            return (nil, nil, nil, nil, nil)
         }
         defer { IOObjectRelease(service) }
 
@@ -297,28 +300,32 @@ final class BatteryMonitor {
             0
         ) == KERN_SUCCESS,
               let properties = propertiesRef?.takeRetainedValue() as? [String: Any] else {
-            return (nil, nil, nil, nil)
+            return (nil, nil, nil, nil, nil)
         }
 
         let batteryData = properties["BatteryData"] as? [String: Any]
         let cycleCount = properties["CycleCount"] as? Int
-        let designCapacity = (properties["DesignCapacity"] as? Int) ?? (batteryData?["DesignCapacity"] as? Int)
+        let rawDesignCapacity = (properties["DesignCapacity"] as? Int) ?? (batteryData?["DesignCapacity"] as? Int)
         let rawMaxCapacity = (properties["AppleRawMaxCapacity"] as? Int) ?? (batteryData?["AppleRawMaxCapacity"] as? Int)
         let rawCurrentCapacity = (properties["AppleRawCurrentCapacity"] as? Int) ?? (batteryData?["AppleRawCurrentCapacity"] as? Int)
         let reportedMaxCapacity = properties["MaxCapacity"] as? Int
 
+        let designCapacity = (rawDesignCapacity ?? 0) > 0 ? rawDesignCapacity : nil
+        let maxCapacity = (rawMaxCapacity ?? 0) > 0 ? rawMaxCapacity : nil
+        let currentCapacity = (rawCurrentCapacity ?? 0) > 0 ? rawCurrentCapacity : nil
+
         let healthPercent: Int?
         if let maxCap = reportedMaxCapacity, (1...100).contains(maxCap) {
             healthPercent = maxCap
-        } else if let rawMax = rawMaxCapacity, let design = designCapacity, design > 0 {
+        } else if let rawMax = maxCapacity, let design = designCapacity {
             healthPercent = min(Int((Double(rawMax) / Double(design) * 100.0).rounded()), 100)
-        } else if let maxCap = reportedMaxCapacity, let design = designCapacity, design > 0 {
+        } else if let maxCap = reportedMaxCapacity, let design = designCapacity {
             healthPercent = min(Int((Double(maxCap) / Double(design) * 100.0).rounded()), 100)
         } else {
             healthPercent = nil
         }
 
-        return (cycleCount, healthPercent, rawCurrentCapacity, rawMaxCapacity)
+        return (cycleCount, healthPercent, currentCapacity, maxCapacity, designCapacity)
     }
 
     private func openSystemSettings(urlString: String) {
