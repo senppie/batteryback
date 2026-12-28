@@ -127,12 +127,6 @@ private struct BatteryMenuContent: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 5)
 
-            menuDivider
-
-            displaySection
-                .padding(.horizontal, 6)
-                .padding(.vertical, 6)
-
             if isChargeLimitSupported || isOptimizedChargingSupported {
                 menuDivider
 
@@ -143,9 +137,15 @@ private struct BatteryMenuContent: View {
 
             menuDivider
 
-            startupSection
+            displaySection
                 .padding(.horizontal, 6)
                 .padding(.vertical, 6)
+
+            menuDivider
+
+            startupSection
+                .padding(.horizontal, 6)
+                .padding(.vertical, 5)
 
             menuDivider
 
@@ -406,8 +406,6 @@ private struct BatteryMenuContent: View {
 
     private var startupSection: some View {
         VStack(alignment: .leading, spacing: 1) {
-            sectionTitle("Startup")
-
             switchRow(id: "launch-at-login", title: "Launch at Login", isOn: $launchAtLoginEnabled)
 
             if let message = launchAtLoginStatusMessage {
