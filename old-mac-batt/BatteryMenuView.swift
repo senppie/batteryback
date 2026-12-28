@@ -2,34 +2,68 @@
 import AppKit
 import SwiftUI
 
-/// Native macOS 26 (Tahoe) battery menu bar popover layout.
+/// Native macOS 26 (Tahoe) battery menu bar popover layout with battery metrics,
+/// Low Power Mode, Charge Limit / Optimized Charging, and always-visible Options.
 struct BatteryMenuView: View {
     let batteryMonitor: BatteryMonitor
+    let powerControls: PowerControlsManager
     let launchAtLogin: LaunchAtLoginManager
 
     @Binding var showPercentage: Bool
+    @Binding var percentagePlacementRaw: String
     @Binding var useStatusColors: Bool
 
     @State private var hoveredRow: String?
+    @State private var sliderChargeLimit: Double = 100
+    @State private var isDraggingLimit = false
 
     var body: some View {
         BatteryMenuContent(
             state: batteryMonitor.state,
             showPercentage: $showPercentage,
+            percentagePlacementRaw: $percentagePlacementRaw,
             useStatusColors: $useStatusColors,
             launchAtLoginEnabled: Binding(
                 get: { launchAtLogin.isEnabled },
                 set: { launchAtLogin.setEnabled($0) }
             ),
             launchAtLoginStatusMessage: launchAtLogin.statusMessage,
+            isUpdatingLowPowerMode: powerControls.isUpdatingLowPowerMode,
+            isChargeLimitSupported: powerControls.isChargeLimitSupported,
+            isOptimizedChargingSupported: powerControls.isOptimizedChargingSupported,
+            availableChargeLimits: powerControls.availableChargeLimits,
+            isOptimizedChargingEnabled: Binding(
+                get: { powerControls.isOptimizedChargingEnabled },
+                set: { powerControls.setOptimizedChargingEnabled($0) }
+            ),
+            sliderChargeLimit: $sliderChargeLimit,
+            powerErrorMessage: powerControls.lastError,
             hoveredRow: $hoveredRow,
+            onToggleLowPowerMode: { newValue in
+                powerControls.setLowPowerMode(newValue) {
+                    batteryMonitor.refresh()
+                }
+            },
+            onChargeLimitEditingChanged: { editing in
+                isDraggingLimit = editing
+                if !editing {
+                    powerControls.setChargeLimit(Int(sliderChargeLimit.rounded()))
+                }
+            },
             onOpenMenuBarSettings: { batteryMonitor.openMenuBarSettings() },
             onOpenBatterySettings: { batteryMonitor.openBatterySettings() },
             onQuit: { NSApplication.shared.terminate(nil) }
         )
         .onAppear {
             batteryMonitor.refresh()
+            powerControls.refresh()
             launchAtLogin.refreshStatus()
+            sliderChargeLimit = Double(powerControls.chargeLimit)
+        }
+        .onChange(of: powerControls.chargeLimit) { _, newValue in
+            if !isDraggingLimit {
+                sliderChargeLimit = Double(newValue)
+            }
         }
     }
 }
@@ -37,14 +71,38 @@ struct BatteryMenuView: View {
 private struct BatteryMenuContent: View {
     let state: BatteryState
     @Binding var showPercentage: Bool
+    @Binding var percentagePlacementRaw: String
     @Binding var useStatusColors: Bool
     @Binding var launchAtLoginEnabled: Bool
     let launchAtLoginStatusMessage: String?
+
+    let isUpdatingLowPowerMode: Bool
+    let isChargeLimitSupported: Bool
+    let isOptimizedChargingSupported: Bool
+    let availableChargeLimits: [Int]
+    @Binding var isOptimizedChargingEnabled: Bool
+    @Binding var sliderChargeLimit: Double
+    let powerErrorMessage: String?
+
     @Binding var hoveredRow: String?
 
+    let onToggleLowPowerMode: (Bool) -> Void
+    let onChargeLimitEditingChanged: (Bool) -> Void
     let onOpenMenuBarSettings: () -> Void
     let onOpenBatterySettings: () -> Void
     let onQuit: () -> Void
+
+    private var chargeLimitRange: ClosedRange<Double> {
+        let minLimit = Double(availableChargeLimits.min() ?? 80)
+        let maxLimit = Double(availableChargeLimits.max() ?? 100)
+        return minLimit...max(maxLimit, minLimit + 5)
+    }
+
+    private var chargeLimitStep: Double {
+        let sorted = availableChargeLimits.sorted()
+        guard sorted.count >= 2 else { return 5 }
+        return Double(max(sorted[1] - sorted[0], 1))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -55,9 +113,15 @@ private struct BatteryMenuContent: View {
 
             menuDivider
 
+            lowPowerSection
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+
+            menuDivider
+
             optionsSection
-                .padding(.horizontal, 6)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
 
             menuDivider
 
@@ -75,7 +139,7 @@ private struct BatteryMenuContent: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 5)
         }
-        .frame(width: 262)
+        .frame(width: 276)
     }
 
     private var headerSection: some View {
@@ -97,27 +161,35 @@ private struct BatteryMenuContent: View {
 
             if state.hasBattery {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Power Source: \(state.powerSourceLabel)")
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(.secondary)
+                    if let capacity = state.capacityDescription {
+                        HStack(spacing: 6) {
+                            Text(capacity)
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
 
-                    if let timeStatus = state.timeStatusDescription {
-                        Text(timeStatus)
+                            Spacer(minLength: 4)
+
+                            if state.isLowPowerMode {
+                                lowPowerBadge
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("Power Source: \(state.powerSourceLabel)")
                             .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
 
-                    if state.isLowPowerMode {
-                        Text("Low Power Mode")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.black.opacity(0.85))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.yellow, in: Capsule())
-                            .padding(.top, 3)
+                        if state.isLowPowerMode && state.capacityDescription == nil {
+                            Spacer(minLength: 4)
+                            lowPowerBadge
+                        }
                     }
                 }
+
+                detailsCard
+                    .padding(.top, 5)
             } else {
                 Text("No Battery Detected")
                     .font(.system(size: 12.5, weight: .regular))
@@ -129,27 +201,209 @@ private struct BatteryMenuContent: View {
         }
     }
 
-    private var optionsSection: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text("Options")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.top, 2)
-                .padding(.bottom, 4)
+    private var lowPowerBadge: some View {
+        Text("Low Power Mode")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.black.opacity(0.85))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.yellow, in: Capsule())
+            .fixedSize()
+    }
 
-            toggleRow(id: "show-percentage", title: "Show Percentage", isOn: $showPercentage)
-            toggleRow(id: "status-colors", title: "Status Colors", isOn: $useStatusColors)
-            toggleRow(id: "launch-at-login", title: "Launch at Login", isOn: $launchAtLoginEnabled)
+    private var detailsCard: some View {
+        let timeMetric = state.timeMetric
+        let hasLeftMetrics = state.healthPercent != nil || state.cycleCount != nil || state.adapterWatts != nil
 
-            if let message = launchAtLoginStatusMessage {
-                Text(message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 3)
-                    .padding(.bottom, 2)
+        return HStack(spacing: 12) {
+            if hasLeftMetrics {
+                HStack(spacing: 14) {
+                    if let health = state.healthPercent {
+                        detailMetric(title: "Health", value: "\(health)%")
+                    }
+                    if let cycles = state.cycleCount {
+                        detailMetric(title: "Cycles", value: "\(cycles)")
+                    }
+                    if let watts = state.adapterWatts {
+                        detailMetric(title: "Adapter", value: "\(watts)W")
+                    }
+                }
             }
+
+            Spacer(minLength: 0)
+
+            if hasLeftMetrics {
+                Divider()
+                    .frame(height: 24)
+            }
+
+            detailMetric(title: timeMetric.title, value: timeMetric.value)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func detailMetric(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            Text(value)
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+        }
+    }
+
+    private var lowPowerSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Low Power Mode")
+                    .font(.system(size: 12))
+                if isUpdatingLowPowerMode {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.75)
+                }
+                Spacer()
+                Toggle(
+                    "Low Power Mode",
+                    isOn: Binding(
+                        get: { state.isLowPowerMode },
+                        set: onToggleLowPowerMode
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .disabled(isUpdatingLowPowerMode)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            if let error = powerErrorMessage, !isChargeLimitSupported && !isOptimizedChargingSupported {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var optionsSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            settingsGroup("Display") {
+                switchRow("Show Percentage", isOn: $showPercentage)
+
+                if showPercentage {
+                    HStack {
+                        Text("Position")
+                            .font(.system(size: 12))
+                        Spacer()
+                        Picker("Percentage Position", selection: $percentagePlacementRaw) {
+                            ForEach(PercentagePlacement.allCases) { option in
+                                Text(option.label).tag(option.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .controlSize(.mini)
+                        .fixedSize()
+                    }
+                }
+
+                switchRow("Status Colors", isOn: $useStatusColors)
+            }
+
+            if isChargeLimitSupported || isOptimizedChargingSupported {
+                settingsGroup("Charging") {
+                    if isChargeLimitSupported {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("Charge Limit")
+                                    .font(.system(size: 12))
+                                Spacer()
+                                Text("\(Int(sliderChargeLimit.rounded()))%")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+
+                            Slider(
+                                value: $sliderChargeLimit,
+                                in: chargeLimitRange,
+                                step: chargeLimitStep,
+                                onEditingChanged: onChargeLimitEditingChanged
+                            )
+                            .controlSize(.small)
+
+                            HStack {
+                                Text("\(Int(chargeLimitRange.lowerBound))%")
+                                Spacer()
+                                Text("\(Int(chargeLimitRange.upperBound))%")
+                            }
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .monospacedDigit()
+                        }
+                    }
+
+                    if isOptimizedChargingSupported {
+                        switchRow("Optimized Battery Charging", isOn: $isOptimizedChargingEnabled)
+                    }
+
+                    if let error = powerErrorMessage {
+                        Text(error)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
+            settingsGroup("Startup") {
+                switchRow("Launch at Login", isOn: $launchAtLoginEnabled)
+
+                if let message = launchAtLoginStatusMessage {
+                    Text(message)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func settingsGroup<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .tracking(0.3)
+
+            VStack(alignment: .leading, spacing: 7) {
+                content()
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+    }
+
+    private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 12))
+            Spacer()
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
         }
     }
 
@@ -158,38 +412,6 @@ private struct BatteryMenuContent: View {
             .fill(Color.primary.opacity(0.12))
             .frame(height: 1)
             .padding(.horizontal, 12)
-    }
-
-    private func toggleRow(id: String, title: String, isOn: Binding<Bool>) -> some View {
-        Button {
-            isOn.wrappedValue.toggle()
-        } label: {
-            HStack(spacing: 8) {
-                Text(title)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(.primary)
-
-                Spacer()
-
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .opacity(isOn.wrappedValue ? 1 : 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                hoveredRow == id ? Color.primary.opacity(0.10) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isOn.wrappedValue ? [.isSelected] : [])
-        .onHover { isHovering in
-            updateHover(id: id, isHovering: isHovering)
-        }
     }
 
     private func actionRow(
@@ -239,11 +461,16 @@ private struct BatteryMenuContent: View {
 #Preview("On Battery (Dark)") {
     BatteryMenuPreviewHost(
         state: BatteryState(
-            percentage: 74,
+            percentage: 78,
             isCharging: false,
             isPluggedIn: false,
-            timeToEmptyMinutes: 252
-        )
+            timeToEmptyMinutes: 312,
+            cycleCount: 64,
+            healthPercent: 98,
+            currentCapacityMAh: 3990,
+            maxCapacityMAh: 5143
+        ),
+        showChargingControls: true
     )
     .preferredColorScheme(.dark)
 }
@@ -255,27 +482,48 @@ private struct BatteryMenuContent: View {
             isCharging: true,
             isPluggedIn: true,
             isLowPowerMode: true,
-            timeToFullMinutes: 65
-        )
+            timeToFullMinutes: 65,
+            cycleCount: 112,
+            healthPercent: 95,
+            adapterWatts: 70,
+            currentCapacityMAh: 2450,
+            maxCapacityMAh: 5100
+        ),
+        showChargingControls: true
     )
     .preferredColorScheme(.dark)
 }
 
 private struct BatteryMenuPreviewHost: View {
     let state: BatteryState
+    let showChargingControls: Bool
+
     @State private var showPercentage = true
+    @State private var placementRaw = PercentagePlacement.leading.rawValue
     @State private var useStatusColors = true
     @State private var launchAtLogin = false
+    @State private var optimizedCharging = true
+    @State private var chargeLimit: Double = 80
     @State private var hoveredRow: String? = "battery-settings"
 
     var body: some View {
         BatteryMenuContent(
             state: state,
             showPercentage: $showPercentage,
+            percentagePlacementRaw: $placementRaw,
             useStatusColors: $useStatusColors,
             launchAtLoginEnabled: $launchAtLogin,
             launchAtLoginStatusMessage: nil,
+            isUpdatingLowPowerMode: false,
+            isChargeLimitSupported: showChargingControls,
+            isOptimizedChargingSupported: showChargingControls,
+            availableChargeLimits: [80, 85, 90, 95, 100],
+            isOptimizedChargingEnabled: $optimizedCharging,
+            sliderChargeLimit: $chargeLimit,
+            powerErrorMessage: nil,
             hoveredRow: $hoveredRow,
+            onToggleLowPowerMode: { _ in },
+            onChargeLimitEditingChanged: { _ in },
             onOpenMenuBarSettings: {},
             onOpenBatterySettings: {},
             onQuit: {}

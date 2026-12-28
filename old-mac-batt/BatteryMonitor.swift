@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Foundation
+import IOKit
 import IOKit.ps
 import Observation
 
@@ -12,6 +13,11 @@ struct BatteryState: Equatable {
     var isLowPowerMode: Bool = false
     var timeToEmptyMinutes: Int?
     var timeToFullMinutes: Int?
+    var cycleCount: Int?
+    var healthPercent: Int?
+    var adapterWatts: Int?
+    var currentCapacityMAh: Int?
+    var maxCapacityMAh: Int?
     var hasBattery: Bool = true
 
     var powerSourceLabel: String {
@@ -20,6 +26,17 @@ struct BatteryState: Equatable {
 
     var isLowBattery: Bool {
         hasBattery && !isCharging && !isPluggedIn && percentage <= 20
+    }
+
+    var isChargingOnHold: Bool {
+        hasBattery && isPluggedIn && !isCharging && !isCharged && percentage < 100
+    }
+
+    var capacityDescription: String? {
+        guard hasBattery, let current = currentCapacityMAh, let max = maxCapacityMAh, max > 0 else {
+            return nil
+        }
+        return "\(current.formatted()) / \(max.formatted()) mAh"
     }
 
     var statusDescription: String {
@@ -38,7 +55,7 @@ struct BatteryState: Equatable {
             if isCharged || percentage >= 100 {
                 return "Fully Charged"
             }
-            return "Not Charging"
+            return "Charging On Hold"
         }
 
         if let minutes = timeToEmptyMinutes, minutes > 0 {
@@ -58,13 +75,36 @@ struct BatteryState: Equatable {
         }
 
         if isPluggedIn {
-            return isCharged || percentage >= 100 ? "Fully Charged" : "Not Charging"
+            return isCharged || percentage >= 100 ? "Fully Charged" : "Charging On Hold"
         }
 
         if let minutes = timeToEmptyMinutes, minutes > 0 {
             return "\(Self.formatDuration(minutes)) remaining"
         }
         return nil
+    }
+
+    /// Compact title/value pair displayed on the right side of the metrics card.
+    var timeMetric: (title: String, value: String) {
+        guard hasBattery else {
+            return ("Status", "—")
+        }
+        if isCharging {
+            if let minutes = timeToFullMinutes, minutes > 0 {
+                return ("Until Full", Self.formatDuration(minutes))
+            }
+            return ("Status", "Charging")
+        }
+        if isPluggedIn {
+            if isCharged || percentage >= 100 {
+                return ("Status", "Full")
+            }
+            return ("Status", "On Hold")
+        }
+        if let minutes = timeToEmptyMinutes, minutes > 0 {
+            return ("Remaining", Self.formatDuration(minutes))
+        }
+        return ("Remaining", "Calculating…")
     }
 
     var accessibilitySummary: String {
@@ -172,9 +212,12 @@ final class BatteryMonitor {
     }
 
     private func readPowerSourceState() -> BatteryState {
+        let adapterWatts = Self.readAdapterWatts()
+        let details = Self.readSmartBatteryDetails()
+
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] else {
-            return BatteryState(hasBattery: false)
+            return BatteryState(adapterWatts: adapterWatts, hasBattery: false)
         }
 
         for source in sources {
@@ -210,11 +253,72 @@ final class BatteryMonitor {
                 isLowPowerMode: false,
                 timeToEmptyMinutes: (rawTimeToEmpty ?? -1) > 0 ? rawTimeToEmpty : nil,
                 timeToFullMinutes: (rawTimeToFull ?? -1) > 0 ? rawTimeToFull : nil,
+                cycleCount: details.cycleCount,
+                healthPercent: details.healthPercent,
+                adapterWatts: isPluggedIn ? adapterWatts : nil,
+                currentCapacityMAh: details.currentCapacityMAh,
+                maxCapacityMAh: details.maxCapacityMAh,
                 hasBattery: true
             )
         }
 
-        return BatteryState(hasBattery: false)
+        return BatteryState(adapterWatts: adapterWatts, hasBattery: false)
+    }
+
+    private static func readAdapterWatts() -> Int? {
+        guard let details = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any],
+              let watts = details[kIOPSPowerAdapterWattsKey] as? Int,
+              watts > 0 else {
+            return nil
+        }
+        return watts
+    }
+
+    private static func readSmartBatteryDetails() -> (
+        cycleCount: Int?,
+        healthPercent: Int?,
+        currentCapacityMAh: Int?,
+        maxCapacityMAh: Int?
+    ) {
+        let service = IOServiceGetMatchingService(
+            kIOMainPortDefault,
+            IOServiceMatching("AppleSmartBattery")
+        )
+        guard service != 0 else {
+            return (nil, nil, nil, nil)
+        }
+        defer { IOObjectRelease(service) }
+
+        var propertiesRef: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(
+            service,
+            &propertiesRef,
+            kCFAllocatorDefault,
+            0
+        ) == KERN_SUCCESS,
+              let properties = propertiesRef?.takeRetainedValue() as? [String: Any] else {
+            return (nil, nil, nil, nil)
+        }
+
+        let batteryData = properties["BatteryData"] as? [String: Any]
+        let cycleCount = properties["CycleCount"] as? Int
+        let designCapacity = (properties["DesignCapacity"] as? Int) ?? (batteryData?["DesignCapacity"] as? Int)
+        let rawMaxCapacity = (properties["AppleRawMaxCapacity"] as? Int) ?? (batteryData?["AppleRawMaxCapacity"] as? Int)
+        let rawCurrentCapacity = (properties["AppleRawCurrentCapacity"] as? Int) ?? (batteryData?["AppleRawCurrentCapacity"] as? Int)
+        let reportedMaxCapacity = properties["MaxCapacity"] as? Int
+
+        let healthPercent: Int?
+        if let maxCap = reportedMaxCapacity, (1...100).contains(maxCap) {
+            healthPercent = maxCap
+        } else if let rawMax = rawMaxCapacity, let design = designCapacity, design > 0 {
+            healthPercent = min(Int((Double(rawMax) / Double(design) * 100.0).rounded()), 100)
+        } else if let maxCap = reportedMaxCapacity, let design = designCapacity, design > 0 {
+            healthPercent = min(Int((Double(maxCap) / Double(design) * 100.0).rounded()), 100)
+        } else {
+            healthPercent = nil
+        }
+
+        return (cycleCount, healthPercent, rawCurrentCapacity, rawMaxCapacity)
     }
 
     private func openSystemSettings(urlString: String) {

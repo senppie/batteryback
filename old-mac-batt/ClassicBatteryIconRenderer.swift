@@ -2,6 +2,25 @@
 import AppKit
 import SwiftUI
 
+/// Controls where the battery percentage text sits relative to the battery icon.
+enum PercentagePlacement: String, CaseIterable, Identifiable {
+    /// Classic macOS 26 Tahoe layout: percentage displayed to the left of the battery icon.
+    case leading
+    /// Alternate layout: percentage displayed to the right of the battery icon.
+    case trailing
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .leading:
+            return "Left"
+        case .trailing:
+            return "Right"
+        }
+    }
+}
+
 /// Renders the classic macOS 26 (Tahoe) rectangular menu bar battery icon,
 /// optionally paired with the percentage text placed beside it.
 enum ClassicBatteryIconRenderer {
@@ -21,6 +40,7 @@ enum ClassicBatteryIconRenderer {
     static func renderMenuBarImage(
         for state: BatteryState,
         showPercentage: Bool,
+        placement: PercentagePlacement = .leading,
         useStatusColors: Bool,
         isDarkMenuBar: Bool
     ) -> NSImage {
@@ -56,15 +76,23 @@ enum ClassicBatteryIconRenderer {
                 ? (isDarkMenuBar ? NSColor.white.withAlphaComponent(0.88) : NSColor.black.withAlphaComponent(0.88))
                 : .black
 
-            // Draw percentage beside the icon (classic macOS 26 Tahoe placement).
-            var batteryOriginX: CGFloat = 0.5
+            // Position the battery glyph and optional percentage text (Left or Right).
+            let batteryOriginX: CGFloat
+            let textOriginX: CGFloat
+            if shouldShowText && placement == .leading {
+                textOriginX = 0.5
+                batteryOriginX = 0.5 + textSize.width + textSpacing
+            } else {
+                batteryOriginX = 0.5
+                textOriginX = batteryOriginX + iconWidth + textSpacing
+            }
+
             if shouldShowText {
                 let textY = (canvasHeight - textSize.height) / 2.0 + 0.5
                 (percentageString as NSString).draw(
-                    at: NSPoint(x: 0.5, y: textY),
+                    at: NSPoint(x: textOriginX, y: textY),
                     withAttributes: textAttributes
                 )
-                batteryOriginX = 0.5 + textSize.width + textSpacing
             }
 
             let bodyY = (canvasHeight - bodyHeight) / 2.0
@@ -159,7 +187,6 @@ enum ClassicBatteryIconRenderer {
         let cx = rect.midX
         let cy = rect.midY
         let path = NSBezierPath()
-        // Classic compact Tahoe lightning bolt centered in the battery shell.
         path.move(to: NSPoint(x: cx + 1.1, y: cy + 5.1))
         path.line(to: NSPoint(x: cx - 2.9, y: cy - 0.5))
         path.line(to: NSPoint(x: cx - 0.1, y: cy - 0.5))
@@ -175,15 +202,10 @@ enum ClassicBatteryIconRenderer {
         let cy = rect.midY
         let path = NSBezierPath()
 
-        // Plug body
         let body = NSRect(x: cx - 2.2, y: cy - 1.6, width: 4.4, height: 4.0)
         path.appendRoundedRect(body, xRadius: 1.0, yRadius: 1.0)
-
-        // Two top prongs
         path.appendRect(NSRect(x: cx - 1.4, y: cy + 2.3, width: 0.9, height: 2.0))
         path.appendRect(NSRect(x: cx + 0.5, y: cy + 2.3, width: 0.9, height: 2.0))
-
-        // Short bottom stem
         path.appendRect(NSRect(x: cx - 0.5, y: cy - 4.0, width: 1.0, height: 2.5))
 
         return path
@@ -195,6 +217,7 @@ struct BatteryMenuBarLabel: View {
 
     let state: BatteryState
     let showPercentage: Bool
+    var placement: PercentagePlacement = .leading
     let useStatusColors: Bool
 
     var body: some View {
@@ -202,6 +225,7 @@ struct BatteryMenuBarLabel: View {
             nsImage: ClassicBatteryIconRenderer.renderMenuBarImage(
                 for: state,
                 showPercentage: showPercentage,
+                placement: placement,
                 useStatusColors: useStatusColors,
                 isDarkMenuBar: colorScheme == .dark
             )
@@ -212,8 +236,8 @@ struct BatteryMenuBarLabel: View {
 
 #Preview("Battery States") {
     VStack(alignment: .leading, spacing: 14) {
-        previewRow("Full (100%)", BatteryState(percentage: 100))
-        previewRow("Normal (72%)", BatteryState(percentage: 72))
+        previewRow("Full (Left)", BatteryState(percentage: 100), placement: .leading)
+        previewRow("Normal (Right)", BatteryState(percentage: 72), placement: .trailing)
         previewRow("Low Battery (15%)", BatteryState(percentage: 15))
         previewRow("Charging (48%)", BatteryState(percentage: 48, isCharging: true, isPluggedIn: true))
         previewRow("Low Power (55%)", BatteryState(percentage: 55, isLowPowerMode: true))
@@ -223,13 +247,19 @@ struct BatteryMenuBarLabel: View {
     .padding(20)
 }
 
-private func previewRow(_ title: String, _ state: BatteryState, showPercentage: Bool = true) -> some View {
+private func previewRow(
+    _ title: String,
+    _ state: BatteryState,
+    showPercentage: Bool = true,
+    placement: PercentagePlacement = .leading
+) -> some View {
     HStack {
         Text(title)
             .frame(width: 150, alignment: .leading)
         BatteryMenuBarLabel(
             state: state,
             showPercentage: showPercentage,
+            placement: placement,
             useStatusColors: true
         )
     }
