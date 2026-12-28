@@ -160,27 +160,31 @@ private struct BatteryMenuContent: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 5)
         }
-        .frame(width: 276)
+        .frame(width: 292)
         .animation(.easeInOut(duration: 0.18), value: showAdvancedSettings)
     }
 
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 8) {
-                Text("Battery")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.primary)
+                HStack(alignment: .center, spacing: 6) {
+                    Text("Old Mac Batt")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
 
-                if state.hasBattery && state.isLowPowerMode {
-                    lowPowerBadge
+                    if state.hasBattery && state.isLowPowerMode {
+                        lowPowerBadge
+                    }
                 }
+                .layoutPriority(1)
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 HStack(spacing: 4) {
                     headerIconButton(
                         id: "battery-settings",
-                        systemImage: "battery.100percent",
+                        systemImage: "battery.100percent.circle",
                         helpText: "Battery Settings…",
                         isActive: false,
                         action: onOpenBatterySettings

@@ -129,9 +129,9 @@ struct BatteryState: Equatable {
         let hours = totalMinutes / 60
         let minutes = totalMinutes % 60
         if hours > 0 {
-            return String(format: "%d:%02d", hours, minutes)
+            return "\(hours)h \(minutes)m"
         }
-        return "\(minutes) min"
+        return "\(minutes)m"
     }
 }
 
