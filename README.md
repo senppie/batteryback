@@ -1,2 +1,2 @@
-# old-mac-batt
-A MacOS menu bar app that brings the old battery icon and more.
+# BatteryBack
+A macOS menu bar app that brings back the classic battery icon and more.

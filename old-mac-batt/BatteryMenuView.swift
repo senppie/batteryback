@@ -168,7 +168,7 @@ private struct BatteryMenuContent: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 8) {
                 HStack(alignment: .center, spacing: 6) {
-                    Text("Old Mac Batt")
+                    Text("BatteryBack")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -184,8 +184,8 @@ private struct BatteryMenuContent: View {
                 HStack(spacing: 4) {
                     headerIconButton(
                         id: "battery-settings",
-                        systemImage: "battery.100percent.circle",
-                        helpText: "Battery Settings…",
+                        systemImage: "battery.100percent.circle.fill",
+                        helpText: "Battery Settings",
                         isActive: false,
                         action: onOpenBatterySettings
                     )

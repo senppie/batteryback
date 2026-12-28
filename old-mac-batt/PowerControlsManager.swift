@@ -43,7 +43,7 @@ final class PowerControlsManager {
            String(cString: encoding).hasPrefix("@"),
            let alloc = cls.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() {
             let initImp = unsafeBitCast(method_getImplementation(initMethod), to: InitClientFn.self)
-            self.powerUIClient = initImp(alloc, NSSelectorFromString("initWithClientName:"), "OldMacBatt" as NSString)
+            self.powerUIClient = initImp(alloc, NSSelectorFromString("initWithClientName:"), "BatteryBack" as NSString)
             self.powerUIClass = cls
         } else {
             self.powerUIClient = nil
