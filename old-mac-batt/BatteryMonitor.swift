@@ -142,9 +142,14 @@ final class BatteryMonitor {
 
     private var powerSourceRunLoopSource: CFRunLoopSource?
     private var observationTasks: [Task<Void, Never>] = []
+    private var systemHealthTask: Task<Void, Never>?
+    private var systemReportedHealthPercent: Int?
+    private var lastSystemHealthRefresh: Date?
+
+    private static let systemHealthRefreshInterval: TimeInterval = 300
 
     init() {
-        refresh()
+        refresh(forceSystemHealth: true)
         startMonitoring()
     }
 
@@ -152,34 +157,28 @@ final class BatteryMonitor {
         if let source = powerSourceRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
         }
+        systemHealthTask?.cancel()
         for task in observationTasks {
             task.cancel()
         }
     }
 
-    func refresh() {
+    func refresh(forceSystemHealth: Bool = false) {
         var next = readPowerSourceState()
         next.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        if next.hasBattery, let systemHealth = systemReportedHealthPercent {
+            next.healthPercent = systemHealth
+        }
         if state != next {
             state = next
+        }
+        if next.hasBattery {
+            refreshSystemHealth(force: forceSystemHealth)
         }
     }
 
     func openBatterySettings() {
         openSystemSettings(urlString: "x-apple.systempreferences:com.apple.Battery-Settings.extension")
-    }
-
-    func openMenuBarSettings() {
-        let urls = [
-            "x-apple.systempreferences:com.apple.MenuBar-Settings.extension",
-            "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension",
-            "x-apple.systempreferences:"
-        ]
-        for urlString in urls {
-            if let url = URL(string: urlString), NSWorkspace.shared.open(url) {
-                return
-            }
-        }
     }
 
     private func startMonitoring() {
@@ -197,11 +196,79 @@ final class BatteryMonitor {
 
         let wakeTask = Task { [weak self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
-                self?.refresh()
+                self?.refresh(forceSystemHealth: true)
             }
         }
 
         observationTasks = [powerStateTask, wakeTask]
+    }
+
+    private func refreshSystemHealth(force: Bool) {
+        if systemHealthTask != nil {
+            return
+        }
+        if !force,
+           let lastRefresh = lastSystemHealthRefresh,
+           Date().timeIntervalSince(lastRefresh) < Self.systemHealthRefreshInterval {
+            return
+        }
+
+        systemHealthTask = Task { [weak self] in
+            let health = await Task.detached(priority: .utility) {
+                Self.readSystemProfilerMaxCapacityPercent()
+            }.value
+
+            guard let self, !Task.isCancelled else { return }
+            self.systemHealthTask = nil
+            self.lastSystemHealthRefresh = Date()
+
+            if let health {
+                self.systemReportedHealthPercent = health
+                if self.state.hasBattery && self.state.healthPercent != health {
+                    self.state.healthPercent = health
+                }
+            }
+        }
+    }
+
+    nonisolated private static func readSystemProfilerMaxCapacityPercent() -> Int? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+        process.arguments = ["SPPowerDataType", "-json"]
+
+        let outputPipe = Pipe()
+        process.standardOutput = outputPipe
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+
+        let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        guard process.terminationStatus == 0,
+              !data.isEmpty,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = root["SPPowerDataType"] as? [[String: Any]] else {
+            return nil
+        }
+
+        for entry in entries {
+            if let healthInfo = entry["sppower_battery_health_info"] as? [String: Any],
+               let rawString = healthInfo["sppower_battery_health_maximum_capacity"] as? String {
+                let cleaned = rawString
+                    .replacingOccurrences(of: "%", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if let percent = Int(cleaned), (1...100).contains(percent) {
+                    return percent
+                }
+            }
+        }
+
+        return nil
     }
 
     private static let powerSourceCallback: IOPowerSourceCallbackType = { context in
@@ -306,21 +373,22 @@ final class BatteryMonitor {
         let batteryData = properties["BatteryData"] as? [String: Any]
         let cycleCount = properties["CycleCount"] as? Int
         let rawDesignCapacity = (properties["DesignCapacity"] as? Int) ?? (batteryData?["DesignCapacity"] as? Int)
+        let rawNominalCapacity = (properties["NominalChargeCapacity"] as? Int) ?? (batteryData?["NominalChargeCapacity"] as? Int)
         let rawMaxCapacity = (properties["AppleRawMaxCapacity"] as? Int) ?? (batteryData?["AppleRawMaxCapacity"] as? Int)
         let rawCurrentCapacity = (properties["AppleRawCurrentCapacity"] as? Int) ?? (batteryData?["AppleRawCurrentCapacity"] as? Int)
-        let reportedMaxCapacity = properties["MaxCapacity"] as? Int
 
         let designCapacity = (rawDesignCapacity ?? 0) > 0 ? rawDesignCapacity : nil
+        let nominalCapacity = (rawNominalCapacity ?? 0) > 0 ? rawNominalCapacity : nil
         let maxCapacity = (rawMaxCapacity ?? 0) > 0 ? rawMaxCapacity : nil
         let currentCapacity = (rawCurrentCapacity ?? 0) > 0 ? rawCurrentCapacity : nil
 
+        // Fallback when system_profiler hasn't reported Maximum Capacity yet (or on Intel Macs).
+        // Avoid top-level MaxCapacity: on Apple Silicon it is a normalized 0...100 charge scale, not health.
         let healthPercent: Int?
-        if let maxCap = reportedMaxCapacity, (1...100).contains(maxCap) {
-            healthPercent = maxCap
+        if let nominal = nominalCapacity, let design = designCapacity {
+            healthPercent = min(Int((Double(nominal) / Double(design) * 100.0).rounded()), 100)
         } else if let rawMax = maxCapacity, let design = designCapacity {
             healthPercent = min(Int((Double(rawMax) / Double(design) * 100.0).rounded()), 100)
-        } else if let maxCap = reportedMaxCapacity, let design = designCapacity {
-            healthPercent = min(Int((Double(maxCap) / Double(design) * 100.0).rounded()), 100)
         } else {
             healthPercent = nil
         }

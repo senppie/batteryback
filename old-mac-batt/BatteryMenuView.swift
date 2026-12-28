@@ -14,6 +14,7 @@ struct BatteryMenuView: View {
     @Binding var useStatusColors: Bool
 
     @State private var hoveredRow: String?
+    @State private var showAdvancedSettings = false
     @State private var sliderChargeLimit: Double = 100
     @State private var isDraggingLimit = false
 
@@ -39,6 +40,7 @@ struct BatteryMenuView: View {
             sliderChargeLimit: $sliderChargeLimit,
             powerErrorMessage: powerControls.lastError,
             hoveredRow: $hoveredRow,
+            showAdvancedSettings: $showAdvancedSettings,
             onToggleLowPowerMode: { newValue in
                 powerControls.setLowPowerMode(newValue) {
                     batteryMonitor.refresh()
@@ -50,7 +52,6 @@ struct BatteryMenuView: View {
                     powerControls.setChargeLimit(Int(sliderChargeLimit.rounded()))
                 }
             },
-            onOpenMenuBarSettings: { batteryMonitor.openMenuBarSettings() },
             onOpenBatterySettings: { batteryMonitor.openBatterySettings() },
             onQuit: { NSApplication.shared.terminate(nil) }
         )
@@ -59,6 +60,9 @@ struct BatteryMenuView: View {
             powerControls.refresh()
             launchAtLogin.refreshStatus()
             sliderChargeLimit = Double(powerControls.chargeLimit)
+        }
+        .onDisappear {
+            showAdvancedSettings = false
         }
         .onChange(of: powerControls.chargeLimit) { _, newValue in
             if !isDraggingLimit {
@@ -87,10 +91,10 @@ private struct BatteryMenuContent: View {
     let powerErrorMessage: String?
 
     @Binding var hoveredRow: String?
+    @Binding var showAdvancedSettings: Bool
 
     let onToggleLowPowerMode: (Bool) -> Void
     let onChargeLimitEditingChanged: (Bool) -> Void
-    let onOpenMenuBarSettings: () -> Void
     let onOpenBatterySettings: () -> Void
     let onQuit: () -> Void
 
@@ -127,34 +131,27 @@ private struct BatteryMenuContent: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 5)
 
-            if isChargeLimitSupported || isOptimizedChargingSupported {
+            if showAdvancedSettings {
+                if isChargeLimitSupported || isOptimizedChargingSupported {
+                    menuDivider
+
+                    chargingSection
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
+                }
+
                 menuDivider
 
-                chargingSection
+                displaySection
                     .padding(.horizontal, 6)
                     .padding(.vertical, 6)
+
+                menuDivider
+
+                startupSection
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 5)
             }
-
-            menuDivider
-
-            displaySection
-                .padding(.horizontal, 6)
-                .padding(.vertical, 6)
-
-            menuDivider
-
-            startupSection
-                .padding(.horizontal, 6)
-                .padding(.vertical, 5)
-
-            menuDivider
-
-            VStack(alignment: .leading, spacing: 1) {
-                actionRow(id: "menubar-settings", title: "Menu Bar Settings…", action: onOpenMenuBarSettings)
-                actionRow(id: "battery-settings", title: "Battery Settings…", action: onOpenBatterySettings)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
 
             menuDivider
 
@@ -164,6 +161,7 @@ private struct BatteryMenuContent: View {
                 .padding(.vertical, 5)
         }
         .frame(width: 276)
+        .animation(.easeInOut(duration: 0.18), value: showAdvancedSettings)
     }
 
     private var headerSection: some View {
@@ -178,6 +176,24 @@ private struct BatteryMenuContent: View {
                 }
 
                 Spacer()
+
+                HStack(spacing: 4) {
+                    headerIconButton(
+                        id: "battery-settings",
+                        systemImage: "battery.100percent",
+                        helpText: "Battery Settings…",
+                        isActive: false,
+                        action: onOpenBatterySettings
+                    )
+                    headerIconButton(
+                        id: "advanced-settings",
+                        systemImage: showAdvancedSettings ? "gearshape.fill" : "gearshape",
+                        helpText: "Advanced Settings",
+                        isActive: showAdvancedSettings
+                    ) {
+                        showAdvancedSettings.toggle()
+                    }
+                }
             }
 
             if state.hasBattery {
@@ -192,6 +208,36 @@ private struct BatteryMenuContent: View {
                 inlineDetailLine("No Battery Detected")
                 inlineDetailLine("Power Source: Power Adapter")
             }
+        }
+    }
+
+    private func headerIconButton(
+        id: String,
+        systemImage: String,
+        helpText: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovered = hoveredRow == id
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isActive || isHovered ? .primary : .secondary)
+                .frame(width: 24, height: 22)
+                .background(
+                    isHovered
+                        ? hoverFillColor
+                        : (isActive ? hoverFillColor.opacity(0.75) : Color.clear),
+                    in: shape
+                )
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .accessibilityLabel(helpText)
+        .onHover { isHovering in
+            updateHover(id: id, isHovering: isHovering)
         }
     }
 
@@ -318,7 +364,8 @@ private struct BatteryMenuContent: View {
                 }
             }
 
-            if let error = powerErrorMessage, !isChargeLimitSupported && !isOptimizedChargingSupported {
+            if let error = powerErrorMessage,
+               !showAdvancedSettings || (!isChargeLimitSupported && !isOptimizedChargingSupported) {
                 errorNote(error)
             }
         }
@@ -512,7 +559,7 @@ private struct BatteryMenuContent: View {
     }
 }
 
-#Preview("On Battery (Dark)") {
+#Preview("On Battery (Collapsed)") {
     BatteryMenuPreviewHost(
         state: BatteryState(
             percentage: 78,
@@ -520,18 +567,19 @@ private struct BatteryMenuContent: View {
             isPluggedIn: false,
             timeToEmptyMinutes: 312,
             cycleCount: 64,
-            healthPercent: 98,
+            healthPercent: 96,
             currentCapacityMAh: 3990,
             maxCapacityMAh: 5143,
             designCapacityMAh: 5263
         ),
         showChargingControls: true,
-        initialHoverRow: "show-percentage"
+        initialShowAdvanced: false,
+        initialHoverRow: "battery-settings"
     )
     .preferredColorScheme(.dark)
 }
 
-#Preview("Charging + Low Power") {
+#Preview("Charging + Advanced (Dark)") {
     BatteryMenuPreviewHost(
         state: BatteryState(
             percentage: 48,
@@ -547,7 +595,8 @@ private struct BatteryMenuContent: View {
             designCapacityMAh: 5263
         ),
         showChargingControls: true,
-        initialHoverRow: "battery-settings"
+        initialShowAdvanced: true,
+        initialHoverRow: "show-percentage"
     )
     .preferredColorScheme(.dark)
 }
@@ -563,14 +612,17 @@ private struct BatteryMenuPreviewHost: View {
     @State private var optimizedCharging = true
     @State private var chargeLimit: Double = 80
     @State private var hoveredRow: String?
+    @State private var showAdvancedSettings: Bool
 
     init(
         state: BatteryState,
         showChargingControls: Bool,
+        initialShowAdvanced: Bool = false,
         initialHoverRow: String? = "show-percentage"
     ) {
         self.state = state
         self.showChargingControls = showChargingControls
+        self._showAdvancedSettings = State(initialValue: initialShowAdvanced)
         self._hoveredRow = State(initialValue: initialHoverRow)
     }
 
@@ -590,9 +642,9 @@ private struct BatteryMenuPreviewHost: View {
             sliderChargeLimit: $chargeLimit,
             powerErrorMessage: nil,
             hoveredRow: $hoveredRow,
+            showAdvancedSettings: $showAdvancedSettings,
             onToggleLowPowerMode: { _ in },
             onChargeLimitEditingChanged: { _ in },
-            onOpenMenuBarSettings: {},
             onOpenBatterySettings: {},
             onQuit: {}
         )
