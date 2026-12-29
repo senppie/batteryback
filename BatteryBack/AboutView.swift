@@ -48,7 +48,7 @@ struct AboutView: View {
                     .monospacedDigit()
             }
 
-            Text("A macOS menu bar app that brings back the classic battery icon and adds quick power controls.")
+            Text("A macOS menu bar app that brings the classic battery icon and new ways to customise it.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -56,7 +56,7 @@ struct AboutView: View {
                 .padding(.top, 2)
 
             Link(destination: Self.repositoryURL) {
-                Label("github.com/senppie/BatteryBack", systemImage: "arrow.up.right.square")
+                Label("GitHub", systemImage: "arrow.up.right.square")
                     .font(.system(size: 12, weight: .medium))
             }
             .padding(.top, 4)

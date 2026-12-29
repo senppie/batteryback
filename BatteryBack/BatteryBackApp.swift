@@ -13,7 +13,7 @@ struct BatteryBackApp: App {
         }
         #else
         WindowGroup {
-            ContentView()
+            EmptyView()
         }
         #endif
     }

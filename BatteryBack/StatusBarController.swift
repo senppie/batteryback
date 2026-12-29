@@ -41,6 +41,14 @@ final class BatterySettings {
     }
 }
 
+/// Transparent, hit-test-ignored view pinned to the trailing edge of the status bar button
+/// so the popover anchor stays fixed horizontally when the percentage label toggles visibility.
+private final class PassthroughAnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
 /// Manages the menu bar NSStatusItem, left-click popover, right-click context menu,
 /// and the About window without relying on SwiftUI MenuBarExtra.
 @MainActor
@@ -51,6 +59,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let settings = BatterySettings()
 
     private let statusItem: NSStatusItem
+    private let popoverAnchorView = PassthroughAnchorView()
     private let popover = NSPopover()
     private let contextMenu = NSMenu()
     private var aboutWindow: NSWindow?
@@ -71,6 +80,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         button.target = self
         button.action = #selector(handleStatusItemClick(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+
+        popoverAnchorView.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(popoverAnchorView)
+        NSLayoutConstraint.activate([
+            popoverAnchorView.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            popoverAnchorView.topAnchor.constraint(equalTo: button.topAnchor),
+            popoverAnchorView.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+            popoverAnchorView.widthAnchor.constraint(equalToConstant: 26)
+        ])
 
         appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
@@ -110,7 +128,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         contextMenu.delegate = self
 
         let aboutItem = NSMenuItem(
-            title: "About BatteryBack",
+            title: "About",
             action: #selector(showAboutWindow),
             keyEquivalent: ""
         )
@@ -118,7 +136,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         contextMenu.addItem(aboutItem)
 
         let quitItem = NSMenuItem(
-            title: "Quit BatteryBack",
+            title: "Quit",
             action: #selector(quitApp),
             keyEquivalent: "q"
         )
@@ -173,7 +191,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             batteryMonitor.refresh()
             powerControls.refresh()
             launchAtLogin.refreshStatus()
-            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+            popover.show(relativeTo: popoverAnchorView.bounds, of: popoverAnchorView, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
     }
@@ -190,16 +208,20 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             hostingController.sizingOptions = .preferredContentSize
 
             let window = NSWindow(contentViewController: hostingController)
-            window.title = "About BatteryBack"
+            window.title = "About"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()
             aboutWindow = window
         }
 
-        if let aboutWindow {
-            aboutWindow.makeKeyAndOrderFront(nil)
+        // Wait one main-actor turn so the status bar context menu finishes dismissing
+        // before activating and ordering the About window in front of other apps.
+        Task { @MainActor [weak self] in
+            guard let aboutWindow = self?.aboutWindow else { return }
             NSApp.activate()
+            aboutWindow.orderFrontRegardless()
+            aboutWindow.makeKeyAndOrderFront(nil)
         }
     }
 

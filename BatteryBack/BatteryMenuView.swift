@@ -1,5 +1,4 @@
 #if os(macOS)
-import AppKit
 import SwiftUI
 
 /// Native macOS 26 (Tahoe) battery menu bar popover layout with battery metrics,
@@ -52,8 +51,7 @@ struct BatteryMenuView: View {
                     powerControls.setChargeLimit(Int(sliderChargeLimit.rounded()))
                 }
             },
-            onOpenBatterySettings: { batteryMonitor.openBatterySettings() },
-            onQuit: { NSApplication.shared.terminate(nil) }
+            onOpenBatterySettings: { batteryMonitor.openBatterySettings() }
         )
         .onAppear {
             batteryMonitor.refresh()
@@ -62,7 +60,11 @@ struct BatteryMenuView: View {
             sliderChargeLimit = Double(powerControls.chargeLimit)
         }
         .onDisappear {
-            showAdvancedSettings = false
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                showAdvancedSettings = false
+            }
         }
         .onChange(of: powerControls.chargeLimit) { _, newValue in
             if !isDraggingLimit {
@@ -96,7 +98,6 @@ private struct BatteryMenuContent: View {
     let onToggleLowPowerMode: (Bool) -> Void
     let onChargeLimitEditingChanged: (Bool) -> Void
     let onOpenBatterySettings: () -> Void
-    let onQuit: () -> Void
 
     private var chargeLimitRange: ClosedRange<Double> {
         let minLimit = Double(availableChargeLimits.min() ?? 80)
@@ -132,36 +133,31 @@ private struct BatteryMenuContent: View {
                 .padding(.vertical, 5)
 
             if showAdvancedSettings {
-                if isChargeLimitSupported || isOptimizedChargingSupported {
+                VStack(alignment: .leading, spacing: 0) {
+                    if isChargeLimitSupported || isOptimizedChargingSupported {
+                        menuDivider
+
+                        chargingSection
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 6)
+                    }
+
                     menuDivider
 
-                    chargingSection
+                    displaySection
                         .padding(.horizontal, 6)
                         .padding(.vertical, 6)
+
+                    menuDivider
+
+                    startupSection
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
                 }
-
-                menuDivider
-
-                displaySection
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
-
-                menuDivider
-
-                startupSection
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 5)
             }
-
-            menuDivider
-
-            actionRow(id: "quit", title: "Quit", shortcut: "⌘Q", action: onQuit)
-                .keyboardShortcut("q", modifiers: .command)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 5)
         }
-        .frame(width: 292)
-        .animation(.easeInOut(duration: 0.18), value: showAdvancedSettings)
+        .padding(.bottom, 3)
+        .frame(width: 292, alignment: .top)
     }
 
     private var headerSection: some View {
@@ -381,24 +377,24 @@ private struct BatteryMenuContent: View {
 
             switchRow(id: "show-percentage", title: "Show Percentage", isOn: $showPercentage)
 
-            if showPercentage {
-                hoverableRow(id: "position") {
-                    HStack {
-                        Text("Position")
-                            .font(.system(size: 13))
-                        Spacer()
-                        Picker("Percentage Position", selection: $percentagePlacementRaw) {
-                            ForEach(PercentagePlacement.allCases) { option in
-                                Text(option.label).tag(option.rawValue)
-                            }
+            hoverableRow(id: "position", isEnabled: showPercentage) {
+                HStack {
+                    Text("Position")
+                        .font(.system(size: 13))
+                    Spacer()
+                    Picker("Percentage Position", selection: $percentagePlacementRaw) {
+                        ForEach(PercentagePlacement.allCases) { option in
+                            Text(option.label).tag(option.rawValue)
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .controlSize(.mini)
-                        .fixedSize()
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.mini)
+                    .fixedSize()
                 }
             }
+            .disabled(!showPercentage)
+            .opacity(showPercentage ? 1.0 : 0.45)
 
             switchRow(id: "status-colors", title: "Status Colors", isOn: $useStatusColors)
         }
@@ -507,9 +503,10 @@ private struct BatteryMenuContent: View {
     private func hoverableRow<Content: View>(
         id: String,
         verticalPadding: CGFloat = 5,
+        isEnabled: Bool = true,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let isHovered = hoveredRow == id
+        let isHovered = isEnabled && hoveredRow == id
         return content()
             .padding(.horizontal, 8)
             .padding(.vertical, verticalPadding)
@@ -517,7 +514,7 @@ private struct BatteryMenuContent: View {
             .background(isHovered ? hoverFillColor : Color.clear, in: hoverShape)
             .contentShape(hoverShape)
             .onHover { isHovering in
-                updateHover(id: id, isHovering: isHovering)
+                updateHover(id: id, isHovering: isEnabled && isHovering)
             }
     }
 
@@ -526,32 +523,6 @@ private struct BatteryMenuContent: View {
             .fill(Color.primary.opacity(0.12))
             .frame(height: 1)
             .padding(.horizontal, 12)
-    }
-
-    private func actionRow(
-        id: String,
-        title: String,
-        shortcut: String? = nil,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            hoverableRow(id: id, verticalPadding: 5.5) {
-                HStack(spacing: 8) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(.primary)
-
-                    Spacer()
-
-                    if let shortcut {
-                        Text(shortcut)
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain)
     }
 
     private func updateHover(id: String, isHovering: Bool) {
@@ -649,8 +620,7 @@ private struct BatteryMenuPreviewHost: View {
             showAdvancedSettings: $showAdvancedSettings,
             onToggleLowPowerMode: { _ in },
             onChargeLimitEditingChanged: { _ in },
-            onOpenBatterySettings: {},
-            onQuit: {}
+            onOpenBatterySettings: {}
         )
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
