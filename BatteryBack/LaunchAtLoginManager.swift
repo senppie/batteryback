@@ -39,8 +39,10 @@ final class LaunchAtLoginManager {
             }
             refreshStatus()
         } catch {
-            statusMessage = "Could not update Login Items"
             refreshStatus()
+            if SMAppService.mainApp.status != .requiresApproval {
+                statusMessage = "Could not update Login Items"
+            }
         }
     }
 }
