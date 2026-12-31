@@ -10,6 +10,72 @@ import Observation
 @Observable
 @MainActor
 final class PowerControlsManager {
+    struct MethodSignature: Equatable, Sendable {
+        let selectorName: String
+        let returnType: String
+        let argumentTypes: [String]
+    }
+
+    /// Expected Objective-C method signatures observed on macOS 27.2.1.
+    /// `argumentTypes` excludes the implicit `self` (`@`) and `_cmd` (`:`) arguments.
+    enum PowerUISignatures {
+        static let initWithClientName = MethodSignature(
+            selectorName: "initWithClientName:",
+            returnType: "@",
+            argumentTypes: ["@"]
+        )
+        static let isMCLSupported = MethodSignature(
+            selectorName: "isMCLSupported",
+            returnType: "B",
+            argumentTypes: []
+        )
+        static let isOBCSupported = MethodSignature(
+            selectorName: "isOBCSupported",
+            returnType: "B",
+            argumentTypes: []
+        )
+        static let availableChargeLimitsWithError = MethodSignature(
+            selectorName: "availableChargeLimitsWithError:",
+            returnType: "@",
+            argumentTypes: ["^@"]
+        )
+        static let isMCLCurrentlyEnabled = MethodSignature(
+            selectorName: "isMCLCurrentlyEnabled:",
+            returnType: "Q",
+            argumentTypes: ["^@"]
+        )
+        static let isSmartChargingCurrentlyEnabled = MethodSignature(
+            selectorName: "isSmartChargingCurrentlyEnabled:",
+            returnType: "Q",
+            argumentTypes: ["^@"]
+        )
+        static let getMCLLimitWithError = MethodSignature(
+            selectorName: "getMCLLimitWithError:",
+            returnType: "C",
+            argumentTypes: ["^@"]
+        )
+        static let setMCLLimitError = MethodSignature(
+            selectorName: "setMCLLimit:error:",
+            returnType: "B",
+            argumentTypes: ["C", "^@"]
+        )
+        static let disableMCL = MethodSignature(
+            selectorName: "disableMCL:",
+            returnType: "B",
+            argumentTypes: ["^@"]
+        )
+        static let enableSmartCharging = MethodSignature(
+            selectorName: "enableSmartCharging:",
+            returnType: "B",
+            argumentTypes: ["^@"]
+        )
+        static let disableSmartCharging = MethodSignature(
+            selectorName: "disableSmartCharging:",
+            returnType: "B",
+            argumentTypes: ["^@"]
+        )
+    }
+
     private(set) var isChargeLimitSupported = false
     private(set) var isOptimizedChargingSupported = false
 
@@ -20,6 +86,7 @@ final class PowerControlsManager {
 
     private(set) var isUpdatingLowPowerMode = false
     private(set) var lastError: String?
+    private(set) var chargingUnavailableMessage: String?
 
     @ObservationIgnored
     private let powerUIClient: AnyObject?
@@ -38,12 +105,10 @@ final class PowerControlsManager {
         if let bundle = Bundle(path: "/System/Library/PrivateFrameworks/PowerUI.framework"),
            bundle.load(),
            let cls = NSClassFromString("PowerUISmartChargeClient") as? NSObject.Type,
-           let initMethod = class_getInstanceMethod(cls, NSSelectorFromString("initWithClientName:")),
-           let encoding = method_getTypeEncoding(initMethod),
-           String(cString: encoding).hasPrefix("@"),
-           let alloc = cls.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() {
-            let initImp = unsafeBitCast(method_getImplementation(initMethod), to: InitClientFn.self)
-            self.powerUIClient = initImp(alloc, NSSelectorFromString("initWithClientName:"), "BatteryBack" as NSString)
+           let initImp: InitClientFn = Self.resolve(cls, signature: PowerUISignatures.initWithClientName),
+           let alloc = cls.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue(),
+           let client = initImp(alloc, NSSelectorFromString(PowerUISignatures.initWithClientName.selectorName), "BatteryBack" as NSString) {
+            self.powerUIClient = client
             self.powerUIClass = cls
         } else {
             self.powerUIClient = nil
@@ -57,50 +122,98 @@ final class PowerControlsManager {
         guard let client = powerUIClient, let cls = powerUIClass else {
             isChargeLimitSupported = false
             isOptimizedChargingSupported = false
+            chargingUnavailableMessage = "Charging controls aren’t available on this macOS version."
             return
         }
 
-        if let fn: BoolGetterFn = resolve(cls, selector: "isMCLSupported", expectedPrefix: "B") {
-            isChargeLimitSupported = fn(client, NSSelectorFromString("isMCLSupported"))
+        var chargeLimitUnavailable = false
+        var optimizedChargingUnavailable = false
+
+        if let fn: BoolGetterFn = Self.resolve(cls, signature: PowerUISignatures.isMCLSupported) {
+            if fn(client, NSSelectorFromString(PowerUISignatures.isMCLSupported.selectorName)) {
+                if let limitsFn: ObjErrFn = Self.resolve(cls, signature: PowerUISignatures.availableChargeLimitsWithError),
+                   let isEnabledFn: UIntErrFn = Self.resolve(cls, signature: PowerUISignatures.isMCLCurrentlyEnabled),
+                   let getLimitFn: U8ErrFn = Self.resolve(cls, signature: PowerUISignatures.getMCLLimitWithError),
+                   let _: SetU8ErrFn = Self.resolve(cls, signature: PowerUISignatures.setMCLLimitError),
+                   let _: BoolErrFn = Self.resolve(cls, signature: PowerUISignatures.disableMCL) {
+                    isChargeLimitSupported = true
+
+                    var error: NSError?
+                    if let rawLimits = limitsFn(
+                        client,
+                        NSSelectorFromString(PowerUISignatures.availableChargeLimitsWithError.selectorName),
+                        &error
+                    ) as? [NSNumber], !rawLimits.isEmpty {
+                        availableChargeLimits = rawLimits.map(\.intValue).sorted()
+                    }
+
+                    error = nil
+                    let enabledState = isEnabledFn(
+                        client,
+                        NSSelectorFromString(PowerUISignatures.isMCLCurrentlyEnabled.selectorName),
+                        &error
+                    )
+                    if error == nil {
+                        isChargeLimitEnabled = enabledState != 0
+                    }
+
+                    error = nil
+                    let rawLimit = Int(getLimitFn(
+                        client,
+                        NSSelectorFromString(PowerUISignatures.getMCLLimitWithError.selectorName),
+                        &error
+                    ))
+                    if error == nil && (50...100).contains(rawLimit) {
+                        chargeLimit = isChargeLimitEnabled ? rawLimit : 100
+                    }
+                } else {
+                    isChargeLimitSupported = false
+                    chargeLimitUnavailable = true
+                }
+            } else {
+                isChargeLimitSupported = false
+            }
+        } else {
+            isChargeLimitSupported = false
+            chargeLimitUnavailable = true
         }
 
-        if let fn: BoolGetterFn = resolve(cls, selector: "isOBCSupported", expectedPrefix: "B") {
-            isOptimizedChargingSupported = fn(client, NSSelectorFromString("isOBCSupported"))
+        if let fn: BoolGetterFn = Self.resolve(cls, signature: PowerUISignatures.isOBCSupported) {
+            if fn(client, NSSelectorFromString(PowerUISignatures.isOBCSupported.selectorName)) {
+                if let obcStateFn: UIntErrFn = Self.resolve(cls, signature: PowerUISignatures.isSmartChargingCurrentlyEnabled),
+                   let _: BoolErrFn = Self.resolve(cls, signature: PowerUISignatures.enableSmartCharging),
+                   let _: BoolErrFn = Self.resolve(cls, signature: PowerUISignatures.disableSmartCharging) {
+                    isOptimizedChargingSupported = true
+
+                    var error: NSError?
+                    let obcState = obcStateFn(
+                        client,
+                        NSSelectorFromString(PowerUISignatures.isSmartChargingCurrentlyEnabled.selectorName),
+                        &error
+                    )
+                    if error == nil {
+                        isOptimizedChargingEnabled = obcState != 0
+                    }
+                } else {
+                    isOptimizedChargingSupported = false
+                    optimizedChargingUnavailable = true
+                }
+            } else {
+                isOptimizedChargingSupported = false
+            }
+        } else {
+            isOptimizedChargingSupported = false
+            optimizedChargingUnavailable = true
         }
 
-        if isChargeLimitSupported {
-            var error: NSError?
-            if let fn: ObjErrFn = resolve(cls, selector: "availableChargeLimitsWithError:", expectedPrefix: "@"),
-               let rawLimits = fn(client, NSSelectorFromString("availableChargeLimitsWithError:"), &error) as? [NSNumber],
-               !rawLimits.isEmpty {
-                availableChargeLimits = rawLimits.map(\.intValue).sorted()
-            }
-
-            error = nil
-            if let fn: UIntErrFn = resolve(cls, selector: "isMCLCurrentlyEnabled:", expectedPrefix: "Q") {
-                let enabledState = fn(client, NSSelectorFromString("isMCLCurrentlyEnabled:"), &error)
-                if error == nil {
-                    isChargeLimitEnabled = enabledState != 0
-                }
-            }
-
-            error = nil
-            if let fn: U8ErrFn = resolve(cls, selector: "getMCLLimitWithError:", expectedPrefix: "C") {
-                let rawLimit = Int(fn(client, NSSelectorFromString("getMCLLimitWithError:"), &error))
-                if error == nil && (50...100).contains(rawLimit) {
-                    chargeLimit = isChargeLimitEnabled ? rawLimit : 100
-                }
-            }
-        }
-
-        if isOptimizedChargingSupported {
-            var error: NSError?
-            if let fn: UIntErrFn = resolve(cls, selector: "isSmartChargingCurrentlyEnabled:", expectedPrefix: "Q") {
-                let obcState = fn(client, NSSelectorFromString("isSmartChargingCurrentlyEnabled:"), &error)
-                if error == nil {
-                    isOptimizedChargingEnabled = obcState != 0
-                }
-            }
+        if chargeLimitUnavailable && optimizedChargingUnavailable {
+            chargingUnavailableMessage = "Charging controls aren’t available on this macOS version."
+        } else if chargeLimitUnavailable {
+            chargingUnavailableMessage = "Charge Limit isn’t available on this macOS version."
+        } else if optimizedChargingUnavailable {
+            chargingUnavailableMessage = "Optimized Battery Charging isn’t available on this macOS version."
+        } else {
+            chargingUnavailableMessage = nil
         }
     }
 
@@ -122,18 +235,18 @@ final class PowerControlsManager {
 
         if clamped >= 100 {
             var triedDisable = false
-            if let fn: BoolErrFn = resolve(cls, selector: "disableMCL:", expectedPrefix: "B") {
+            if let fn: BoolErrFn = Self.resolve(cls, signature: PowerUISignatures.disableMCL) {
                 triedDisable = true
-                if fn(client, NSSelectorFromString("disableMCL:"), &error) {
+                if fn(client, NSSelectorFromString(PowerUISignatures.disableMCL.selectorName), &error) {
                     succeeded = true
                 }
             }
             if !succeeded {
                 // Fallback: explicitly set limit to 100% if disable is unavailable or fails.
-                if let setFn: SetU8ErrFn = resolve(cls, selector: "setMCLLimit:error:", expectedPrefix: "B") {
+                if let setFn: SetU8ErrFn = Self.resolve(cls, signature: PowerUISignatures.setMCLLimitError) {
                     let disableError = error
                     error = nil
-                    if setFn(client, NSSelectorFromString("setMCLLimit:error:"), 100, &error) {
+                    if setFn(client, NSSelectorFromString(PowerUISignatures.setMCLLimitError.selectorName), 100, &error) {
                         succeeded = true
                     } else {
                         lastError = error?.localizedDescription
@@ -149,8 +262,8 @@ final class PowerControlsManager {
             }
         } else {
             // Do NOT call enableMCL: after setMCLLimit:error:, as it resets the target to 80%.
-            if let fn: SetU8ErrFn = resolve(cls, selector: "setMCLLimit:error:", expectedPrefix: "B") {
-                if fn(client, NSSelectorFromString("setMCLLimit:error:"), UInt8(clamped), &error) {
+            if let fn: SetU8ErrFn = Self.resolve(cls, signature: PowerUISignatures.setMCLLimitError) {
+                if fn(client, NSSelectorFromString(PowerUISignatures.setMCLLimitError.selectorName), UInt8(clamped), &error) {
                     succeeded = true
                 } else {
                     lastError = error?.localizedDescription ?? "Couldn’t set Charge Limit to \(clamped)%."
@@ -171,14 +284,14 @@ final class PowerControlsManager {
             return
         }
 
-        let selectorName = enabled ? "enableSmartCharging:" : "disableSmartCharging:"
-        guard let fn: BoolErrFn = resolve(cls, selector: selectorName, expectedPrefix: "B") else {
+        let signature = enabled ? PowerUISignatures.enableSmartCharging : PowerUISignatures.disableSmartCharging
+        guard let fn: BoolErrFn = Self.resolve(cls, signature: signature) else {
             lastError = "Optimized Battery Charging control isn’t supported on this macOS version."
             return
         }
 
         var error: NSError?
-        let ok = fn(client, NSSelectorFromString(selectorName), &error)
+        let ok = fn(client, NSSelectorFromString(signature.selectorName), &error)
         if !ok {
             lastError = error?.localizedDescription ?? "Couldn’t update Optimized Battery Charging."
         }
@@ -248,11 +361,41 @@ final class PowerControlsManager {
         return (errorInfo[NSAppleScript.errorMessage] as? String) ?? "Couldn’t change Low Power Mode."
     }
 
-    private func resolve<T>(_ cls: AnyClass, selector name: String, expectedPrefix: String) -> T? {
-        let selector = NSSelectorFromString(name)
-        guard let method = class_getInstanceMethod(cls, selector),
-              let encoding = method_getTypeEncoding(method),
-              String(cString: encoding).hasPrefix(expectedPrefix) else {
+    /// Verifies that an Objective-C instance method exists and matches the exact return type,
+    /// argument count, and each argument type (including implicit `self` and `_cmd`).
+    nonisolated static func matchingInstanceMethod(on cls: AnyClass, signature: MethodSignature) -> Method? {
+        let selector = NSSelectorFromString(signature.selectorName)
+        guard let method = class_getInstanceMethod(cls, selector) else {
+            return nil
+        }
+        let returnTypePtr = method_copyReturnType(method)
+        defer { free(returnTypePtr) }
+        guard String(cString: returnTypePtr) == signature.returnType else {
+            return nil
+        }
+
+        let expectedArgumentTypes = ["@", ":"] + signature.argumentTypes
+        let argumentCount = Int(method_getNumberOfArguments(method))
+        guard argumentCount == expectedArgumentTypes.count else {
+            return nil
+        }
+
+        for (index, expectedType) in expectedArgumentTypes.enumerated() {
+            guard let argumentTypePtr = method_copyArgumentType(method, UInt32(index)) else {
+                return nil
+            }
+            let actualType = String(cString: argumentTypePtr)
+            free(argumentTypePtr)
+            guard actualType == expectedType else {
+                return nil
+            }
+        }
+
+        return method
+    }
+
+    nonisolated private static func resolve<T>(_ cls: AnyClass, signature: MethodSignature) -> T? {
+        guard let method = matchingInstanceMethod(on: cls, signature: signature) else {
             return nil
         }
         return unsafeBitCast(method_getImplementation(method), to: T.self)

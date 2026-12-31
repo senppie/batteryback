@@ -1,4 +1,5 @@
 import Foundation
+import ObjectiveC
 import Testing
 @testable import BatteryBack
 
@@ -174,5 +175,124 @@ struct BatterySettingsTests {
         suite.defaults.set("invalid", forKey: "percentagePlacement")
         let settings = BatterySettings(defaults: suite.defaults)
         #expect(settings.placement == .leading)
+    }
+}
+
+private final class DummyPowerUIClient: NSObject {
+    @objc(initWithClientName:)
+    init(clientName: NSString) {
+        super.init()
+    }
+
+    @objc(isMCLSupported)
+    func isMCLSupported() -> Bool { false }
+
+    @objc(isOBCSupported)
+    func isOBCSupported() -> Bool { false }
+
+    @objc(availableChargeLimitsWithError:)
+    func availableChargeLimits(withError error: NSErrorPointer) -> NSArray? { nil }
+
+    @objc(isMCLCurrentlyEnabled:)
+    func isMCLCurrentlyEnabled(_ error: NSErrorPointer) -> UInt { 0 }
+
+    @objc(isSmartChargingCurrentlyEnabled:)
+    func isSmartChargingCurrentlyEnabled(_ error: NSErrorPointer) -> UInt { 0 }
+
+    @objc(getMCLLimitWithError:)
+    func getMCLLimit(withError error: NSErrorPointer) -> UInt8 { 100 }
+
+    @objc(setMCLLimit:error:)
+    func setMCLLimit(_ limit: UInt8, error: NSErrorPointer) -> Bool { false }
+
+    @objc(disableMCL:)
+    func disableMCL(_ error: NSErrorPointer) -> Bool { false }
+
+    @objc(enableSmartCharging:)
+    func enableSmartCharging(_ error: NSErrorPointer) -> Bool { false }
+
+    @objc(disableSmartCharging:)
+    func disableSmartCharging(_ error: NSErrorPointer) -> Bool { false }
+}
+
+@Suite("PowerControlsManager signature matching")
+struct PowerControlsSignatureTests {
+    @Test("matches a method with the exact return type, argument count, and argument types")
+    func matchesExactSignature() {
+        let method = PowerControlsManager.matchingInstanceMethod(
+            on: DummyPowerUIClient.self,
+            signature: PowerControlsManager.PowerUISignatures.setMCLLimitError
+        )
+        #expect(method != nil)
+    }
+
+    @Test("rejects a method with a wrong return type")
+    func rejectsWrongReturnType() {
+        let wrongReturn = PowerControlsManager.MethodSignature(
+            selectorName: "isMCLSupported",
+            returnType: "Q",
+            argumentTypes: []
+        )
+        #expect(PowerControlsManager.matchingInstanceMethod(on: DummyPowerUIClient.self, signature: wrongReturn) == nil)
+    }
+
+    @Test("rejects a method with a wrong argument type")
+    func rejectsWrongArgumentType() {
+        let wrongArgType = PowerControlsManager.MethodSignature(
+            selectorName: "setMCLLimit:error:",
+            returnType: "B",
+            argumentTypes: ["Q", "^@"]
+        )
+        #expect(PowerControlsManager.matchingInstanceMethod(on: DummyPowerUIClient.self, signature: wrongArgType) == nil)
+    }
+
+    @Test("rejects a method with too few or too many arguments")
+    func rejectsWrongArgumentCount() {
+        let tooFew = PowerControlsManager.MethodSignature(
+            selectorName: "setMCLLimit:error:",
+            returnType: "B",
+            argumentTypes: ["C"]
+        )
+        let tooMany = PowerControlsManager.MethodSignature(
+            selectorName: "isMCLSupported",
+            returnType: "B",
+            argumentTypes: ["^@"]
+        )
+        #expect(PowerControlsManager.matchingInstanceMethod(on: DummyPowerUIClient.self, signature: tooFew) == nil)
+        #expect(PowerControlsManager.matchingInstanceMethod(on: DummyPowerUIClient.self, signature: tooMany) == nil)
+    }
+
+    @Test("rejects a missing method")
+    func rejectsMissingMethod() {
+        let missing = PowerControlsManager.MethodSignature(
+            selectorName: "doesNotExistOnDummy:",
+            returnType: "B",
+            argumentTypes: ["^@"]
+        )
+        #expect(PowerControlsManager.matchingInstanceMethod(on: DummyPowerUIClient.self, signature: missing) == nil)
+    }
+
+    @Test("matches every expected PowerUI signature on the safe dummy class")
+    func matchesAllExpectedPowerUISignatures() {
+        let signatures = [
+            PowerControlsManager.PowerUISignatures.initWithClientName,
+            PowerControlsManager.PowerUISignatures.isMCLSupported,
+            PowerControlsManager.PowerUISignatures.isOBCSupported,
+            PowerControlsManager.PowerUISignatures.availableChargeLimitsWithError,
+            PowerControlsManager.PowerUISignatures.isMCLCurrentlyEnabled,
+            PowerControlsManager.PowerUISignatures.isSmartChargingCurrentlyEnabled,
+            PowerControlsManager.PowerUISignatures.getMCLLimitWithError,
+            PowerControlsManager.PowerUISignatures.setMCLLimitError,
+            PowerControlsManager.PowerUISignatures.disableMCL,
+            PowerControlsManager.PowerUISignatures.enableSmartCharging,
+            PowerControlsManager.PowerUISignatures.disableSmartCharging,
+        ]
+
+        for signature in signatures {
+            #expect(
+                PowerControlsManager.matchingInstanceMethod(on: DummyPowerUIClient.self, signature: signature) != nil,
+                "Expected signature for \(signature.selectorName) to match DummyPowerUIClient"
+            )
+        }
     }
 }

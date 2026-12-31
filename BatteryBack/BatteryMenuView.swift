@@ -38,6 +38,7 @@ struct BatteryMenuView: View {
             ),
             sliderChargeLimit: $sliderChargeLimit,
             powerErrorMessage: powerControls.lastError,
+            chargingUnavailableMessage: powerControls.chargingUnavailableMessage,
             hoveredRow: $hoveredRow,
             showAdvancedSettings: $showAdvancedSettings,
             onToggleLowPowerMode: { newValue in
@@ -98,6 +99,7 @@ private struct BatteryMenuContent: View {
     @Binding var isOptimizedChargingEnabled: Bool
     @Binding var sliderChargeLimit: Double
     let powerErrorMessage: String?
+    let chargingUnavailableMessage: String?
 
     @Binding var hoveredRow: String?
     @Binding var showAdvancedSettings: Bool
@@ -375,6 +377,16 @@ private struct BatteryMenuContent: View {
                !showAdvancedSettings || (!isChargeLimitSupported && !isOptimizedChargingSupported) {
                 errorNote(error)
             }
+
+            if let message = chargingUnavailableMessage {
+                Text(message)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 2)
+                    .padding(.bottom, 3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -623,6 +635,7 @@ private struct BatteryMenuPreviewHost: View {
             isOptimizedChargingEnabled: $optimizedCharging,
             sliderChargeLimit: $chargeLimit,
             powerErrorMessage: nil,
+            chargingUnavailableMessage: nil,
             hoveredRow: $hoveredRow,
             showAdvancedSettings: $showAdvancedSettings,
             onToggleLowPowerMode: { _ in },
