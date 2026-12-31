@@ -41,7 +41,11 @@ struct BatteryMenuView: View {
             hoveredRow: $hoveredRow,
             showAdvancedSettings: $showAdvancedSettings,
             onToggleLowPowerMode: { newValue in
-                powerControls.setLowPowerMode(newValue) {
+                powerControls.setLowPowerMode(
+                    newValue,
+                    hasBattery: batteryMonitor.state.hasBattery,
+                    isPluggedIn: batteryMonitor.state.isPluggedIn
+                ) {
                     batteryMonitor.refresh()
                 }
             },

@@ -4,7 +4,7 @@ import ObjectiveC
 import Observation
 
 /// Manages macOS battery power settings:
-/// - Low Power Mode (via `pmset -a lowpowermode` with native macOS administrator authentication)
+/// - Low Power Mode (via `pmset -b/-c/-a lowpowermode` with native macOS administrator authentication)
 /// - Charge Limit (80–100%) and Optimized Battery Charging (via `PowerUISmartChargeClient`
 ///   with runtime type-encoding verification so selectors never mismatch across OS updates).
 @Observable
@@ -186,15 +186,34 @@ final class PowerControlsManager {
         refresh()
     }
 
-    /// Toggles Low Power Mode via `pmset -a lowpowermode` using macOS's native administrator prompt.
-    func setLowPowerMode(_ enabled: Bool, onComplete: @escaping @MainActor () -> Void) {
+    private enum LowPowerModeScope: Sendable {
+        case battery
+        case adapter
+        case all
+    }
+
+    /// Toggles Low Power Mode for the active power source (`-b` on battery, `-c` on adapter,
+    /// or `-a` on Macs without a battery) using macOS's native administrator prompt.
+    func setLowPowerMode(
+        _ enabled: Bool,
+        hasBattery: Bool,
+        isPluggedIn: Bool,
+        onComplete: @escaping @MainActor () -> Void
+    ) {
         lastError = nil
         isUpdatingLowPowerMode = true
-        let flag = enabled ? "1" : "0"
+        // Check hasBattery first because isPluggedIn is false on desktop Macs without a battery.
+        let scope: LowPowerModeScope = if !hasBattery {
+            .all
+        } else if isPluggedIn {
+            .adapter
+        } else {
+            .battery
+        }
 
         Task {
             let errorMessage = await Task.detached(priority: .userInitiated) {
-                Self.runLowPowerModeScript(flag: flag)
+                Self.runLowPowerModeScript(scope: scope, enabled: enabled)
             }.value
 
             isUpdatingLowPowerMode = false
@@ -205,8 +224,15 @@ final class PowerControlsManager {
         }
     }
 
-    nonisolated private static func runLowPowerModeScript(flag: String) -> String? {
-        let scriptSource = "do shell script \"/usr/bin/pmset -a lowpowermode \(flag)\" with administrator privileges"
+    nonisolated private static func runLowPowerModeScript(scope: LowPowerModeScope, enabled: Bool) -> String? {
+        // Build the privileged command strictly from fixed literals.
+        let scopeFlag = switch scope {
+        case .battery: "-b"
+        case .adapter: "-c"
+        case .all: "-a"
+        }
+        let valueFlag = enabled ? "1" : "0"
+        let scriptSource = "do shell script \"/usr/bin/pmset \(scopeFlag) lowpowermode \(valueFlag)\" with administrator privileges"
         var errorInfo: NSDictionary?
         let script = NSAppleScript(source: scriptSource)
         _ = script?.executeAndReturnError(&errorInfo)
