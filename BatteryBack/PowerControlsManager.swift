@@ -104,43 +104,64 @@ final class PowerControlsManager {
         }
     }
 
-    func setChargeLimit(_ limit: Int) {
+    func clearError() {
+        lastError = nil
+    }
+
+    @discardableResult
+    func setChargeLimit(_ limit: Int) -> Bool {
         lastError = nil
         guard let client = powerUIClient, let cls = powerUIClass, isChargeLimitSupported else {
             lastError = "Charge Limit isn’t available on this Mac."
-            return
+            return false
         }
 
         let clamped = min(max(limit, 80), 100)
         var error: NSError?
+        var succeeded = false
 
         if clamped >= 100 {
+            var triedDisable = false
             if let fn: BoolErrFn = resolve(cls, selector: "disableMCL:", expectedPrefix: "B") {
-                let ok = fn(client, NSSelectorFromString("disableMCL:"), &error)
-                if !ok {
-                    // Fallback: explicitly set limit to 100% if disable fails.
-                    if let setFn: SetU8ErrFn = resolve(cls, selector: "setMCLLimit:error:", expectedPrefix: "B") {
-                        error = nil
-                        let fallbackOK = setFn(client, NSSelectorFromString("setMCLLimit:error:"), 100, &error)
-                        if !fallbackOK {
-                            lastError = error?.localizedDescription ?? "Couldn’t update Charge Limit."
-                        }
+                triedDisable = true
+                if fn(client, NSSelectorFromString("disableMCL:"), &error) {
+                    succeeded = true
+                }
+            }
+            if !succeeded {
+                // Fallback: explicitly set limit to 100% if disable is unavailable or fails.
+                if let setFn: SetU8ErrFn = resolve(cls, selector: "setMCLLimit:error:", expectedPrefix: "B") {
+                    let disableError = error
+                    error = nil
+                    if setFn(client, NSSelectorFromString("setMCLLimit:error:"), 100, &error) {
+                        succeeded = true
                     } else {
-                        lastError = error?.localizedDescription ?? "Couldn’t update Charge Limit."
+                        lastError = error?.localizedDescription
+                            ?? disableError?.localizedDescription
+                            ?? "Couldn’t update Charge Limit."
                     }
+                } else {
+                    lastError = error?.localizedDescription
+                        ?? (triedDisable
+                            ? "Couldn’t update Charge Limit."
+                            : "Charge Limit control isn’t supported on this macOS version.")
                 }
             }
         } else {
             // Do NOT call enableMCL: after setMCLLimit:error:, as it resets the target to 80%.
             if let fn: SetU8ErrFn = resolve(cls, selector: "setMCLLimit:error:", expectedPrefix: "B") {
-                let ok = fn(client, NSSelectorFromString("setMCLLimit:error:"), UInt8(clamped), &error)
-                if !ok {
+                if fn(client, NSSelectorFromString("setMCLLimit:error:"), UInt8(clamped), &error) {
+                    succeeded = true
+                } else {
                     lastError = error?.localizedDescription ?? "Couldn’t set Charge Limit to \(clamped)%."
                 }
+            } else {
+                lastError = "Charge Limit control isn’t supported on this macOS version."
             }
         }
 
         refresh()
+        return succeeded
     }
 
     func setOptimizedChargingEnabled(_ enabled: Bool) {

@@ -48,13 +48,16 @@ struct BatteryMenuView: View {
             onChargeLimitEditingChanged: { editing in
                 isDraggingLimit = editing
                 if !editing {
-                    powerControls.setChargeLimit(Int(sliderChargeLimit.rounded()))
+                    if !powerControls.setChargeLimit(Int(sliderChargeLimit.rounded())) {
+                        sliderChargeLimit = Double(powerControls.chargeLimit)
+                    }
                 }
             },
             onOpenBatterySettings: { batteryMonitor.openBatterySettings() }
         )
         .onAppear {
             batteryMonitor.refresh()
+            powerControls.clearError()
             powerControls.refresh()
             launchAtLogin.refreshStatus()
             sliderChargeLimit = Double(powerControls.chargeLimit)

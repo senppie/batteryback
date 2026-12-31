@@ -189,6 +189,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             popover.performClose(sender)
         } else {
             batteryMonitor.refresh()
+            powerControls.clearError()
             powerControls.refresh()
             launchAtLogin.refreshStatus()
             popover.show(relativeTo: popoverAnchorView.bounds, of: popoverAnchorView, preferredEdge: .minY)
