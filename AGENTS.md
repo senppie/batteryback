@@ -19,6 +19,7 @@ When running inside Xcode, prefer the `BuildProject` MCP tool.
 xcodebuild -project BatteryBack.xcodeproj -scheme BatteryBack -destination 'platform=macOS' test
 ```
 When running inside Xcode, press Command-U or prefer the `RunAllTests` MCP tool.
+GitHub Actions runs these build and test checks on every pull request and push to `main` (`.github/workflows/ci.yml`).
 
 ## File Layout
 - `BatteryBack/BatteryBackApp.swift` — App entry point; wires up `AppDelegate` with an empty `Settings` scene.
