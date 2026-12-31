@@ -29,62 +29,6 @@ struct BatteryState: Equatable {
         hasBattery && !isCharging && !isPluggedIn && percentage <= 20
     }
 
-    var isChargingOnHold: Bool {
-        hasBattery && isPluggedIn && !isCharging && !isCharged && percentage < 100
-    }
-
-    var capacityDescription: String? {
-        guard hasBattery, let current = currentCapacityMAh, let max = maxCapacityMAh, max > 0 else {
-            return nil
-        }
-        return "\(current.formatted()) / \(max.formatted()) mAh"
-    }
-
-    var statusDescription: String {
-        guard hasBattery else {
-            return "No internal battery detected"
-        }
-
-        if isCharging {
-            if let minutes = timeToFullMinutes, minutes > 0 {
-                return "\(Self.formatDuration(minutes)) until full"
-            }
-            return "Charging"
-        }
-
-        if isPluggedIn {
-            if isCharged || percentage >= 100 {
-                return "Fully Charged"
-            }
-            return "Charging On Hold"
-        }
-
-        if let minutes = timeToEmptyMinutes, minutes > 0 {
-            return "\(Self.formatDuration(minutes)) remaining"
-        }
-        return "Battery Power"
-    }
-
-    var timeStatusDescription: String? {
-        guard hasBattery else { return nil }
-
-        if isCharging {
-            if let minutes = timeToFullMinutes, minutes > 0 {
-                return "\(Self.formatDuration(minutes)) until full"
-            }
-            return "Charging"
-        }
-
-        if isPluggedIn {
-            return isCharged || percentage >= 100 ? "Fully Charged" : "Charging On Hold"
-        }
-
-        if let minutes = timeToEmptyMinutes, minutes > 0 {
-            return "\(Self.formatDuration(minutes)) remaining"
-        }
-        return nil
-    }
-
     /// Compact title/value pair displayed on the right side of the metrics card.
     var timeMetric: (title: String, value: String) {
         guard hasBattery else {
