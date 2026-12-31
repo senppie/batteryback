@@ -15,7 +15,10 @@ xcodebuild -project BatteryBack.xcodeproj -scheme BatteryBack -destination 'plat
 When running inside Xcode, prefer the `BuildProject` MCP tool.
 
 ## Tests
-There are no test targets yet. Step 06 will update this section once tests are added.
+```sh
+xcodebuild -project BatteryBack.xcodeproj -scheme BatteryBack -destination 'platform=macOS' test
+```
+When running inside Xcode, press Command-U or prefer the `RunAllTests` MCP tool.
 
 ## File Layout
 - `BatteryBack/BatteryBackApp.swift` — App entry point; wires up `AppDelegate` with an empty `Settings` scene.
@@ -26,6 +29,7 @@ There are no test targets yet. Step 06 will update this section once tests are a
 - `BatteryBack/PowerControlsManager.swift` — Changes Low Power Mode (`pmset`), Charge Limit, and Optimized Battery Charging (private `PowerUI` framework).
 - `BatteryBack/LaunchAtLoginManager.swift` — Manages Launch at Login via `SMAppService.mainApp`.
 - `BatteryBack/AboutView.swift` — SwiftUI About window with icon, version, description, and GitHub link.
+- `BatteryBackTests/BatteryBackTests.swift` — Swift Testing unit tests for `BatteryState` and `BatterySettings`.
 
 ## Rules
 - Keep each change to one issue, and don't refactor unrelated code.
