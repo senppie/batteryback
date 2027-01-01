@@ -105,29 +105,78 @@ jobs:
         run: |
           set -euo pipefail
           app_path="${RUNNER_TEMP}/DerivedData/Build/Products/Release/BatteryBack.app"
+          volume_icon="packaging/VolumeIcon.icns"
           stage_dir="${RUNNER_TEMP}/dmg-stage"
           dist_dir="${RUNNER_TEMP}/dist"
+          temp_dmg="${RUNNER_TEMP}/BatteryBack-${VERSION}-temp.dmg"
+          icon_mount_dir="${RUNNER_TEMP}/dmg-icon-mount"
           dmg_name="BatteryBack-${VERSION}.dmg"
           dmg_path="${dist_dir}/${dmg_name}"
           sha_name="${dmg_name}.sha256"
+          mounted=0
+
+          cleanup() {
+            if [[ "${mounted}" -eq 1 ]]; then
+              hdiutil detach "${icon_mount_dir}" -force >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
 
           if [[ ! -d "${app_path}" ]]; then
             echo "::error::Built app not found at ${app_path}."
             exit 1
           fi
+          if [[ ! -f "${volume_icon}" ]]; then
+            echo "::error::Volume icon not found at ${volume_icon}."
+            exit 1
+          fi
 
-          rm -rf "${stage_dir}" "${dist_dir}"
-          mkdir -p "${stage_dir}" "${dist_dir}"
+          setfile="$(xcrun --find SetFile 2>/dev/null || true)"
+          if [[ -z "${setfile}" ]]; then
+            echo "::error::SetFile tool not found (required to set the DMG volume icon)."
+            exit 1
+          fi
+
+          rm -rf "${stage_dir}" "${dist_dir}" "${temp_dmg}" "${icon_mount_dir}"
+          mkdir -p "${stage_dir}" "${dist_dir}" "${icon_mount_dir}"
 
           ditto "${app_path}" "${stage_dir}/BatteryBack.app"
           ln -s /Applications "${stage_dir}/Applications"
+          cp "${volume_icon}" "${stage_dir}/.VolumeIcon.icns"
 
           hdiutil create \
             -volname "BatteryBack ${VERSION}" \
             -srcfolder "${stage_dir}" \
+            -fs HFS+ \
             -ov \
+            -format UDRW \
+            "${temp_dmg}"
+
+          hdiutil attach "${temp_dmg}" \
+            -readwrite \
+            -nobrowse \
+            -noverify \
+            -noautoopen \
+            -mountpoint "${icon_mount_dir}"
+          mounted=1
+
+          if [[ ! -f "${icon_mount_dir}/.VolumeIcon.icns" ]]; then
+            echo "::error::.VolumeIcon.icns was not copied into the temporary DMG."
+            exit 1
+          fi
+
+          "${setfile}" -a C "${icon_mount_dir}"
+          sync
+
+          hdiutil detach "${icon_mount_dir}"
+          mounted=0
+
+          hdiutil convert "${temp_dmg}" \
             -format UDZO \
-            "${dmg_path}"
+            -imagekey zlib-level=9 \
+            -o "${dmg_path}"
+
+          rm -f "${temp_dmg}"
 
           (cd "${dist_dir}" && shasum -a 256 "${dmg_name}" > "${sha_name}")
 
@@ -151,6 +200,12 @@ jobs:
           }
           trap cleanup EXIT
 
+          getfileinfo="$(xcrun --find GetFileInfo 2>/dev/null || true)"
+          if [[ -z "${getfileinfo}" ]]; then
+            echo "::error::GetFileInfo tool not found (required to verify the DMG volume icon)."
+            exit 1
+          fi
+
           rm -rf "${mount_dir}"
           mkdir -p "${mount_dir}"
 
@@ -159,6 +214,17 @@ jobs:
 
           if [[ ! -L "${mount_dir}/Applications" || "$(readlink "${mount_dir}/Applications")" != "/Applications" ]]; then
             echo "::error::Expected /Applications symlink inside the DMG."
+            exit 1
+          fi
+
+          if [[ ! -f "${mount_dir}/.VolumeIcon.icns" ]]; then
+            echo "::error::Expected .VolumeIcon.icns inside the DMG."
+            exit 1
+          fi
+
+          custom_icon_flag="$("${getfileinfo}" -aC "${mount_dir}")"
+          if [[ "${custom_icon_flag}" != "1" ]]; then
+            echo "::error::Expected custom icon attribute on the DMG volume (got '${custom_icon_flag}')."
             exit 1
           fi
 
