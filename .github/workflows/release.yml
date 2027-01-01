@@ -106,6 +106,8 @@ jobs:
           set -euo pipefail
           app_path="${RUNNER_TEMP}/DerivedData/Build/Products/Release/BatteryBack.app"
           volume_icon="packaging/VolumeIcon.icns"
+          background_image="packaging/background.tiff"
+          volume_name="BatteryBack ${VERSION}"
           stage_dir="${RUNNER_TEMP}/dmg-stage"
           dist_dir="${RUNNER_TEMP}/dist"
           temp_dmg="${RUNNER_TEMP}/BatteryBack-${VERSION}-temp.dmg"
@@ -130,6 +132,10 @@ jobs:
             echo "::error::Volume icon not found at ${volume_icon}."
             exit 1
           fi
+          if [[ ! -f "${background_image}" ]]; then
+            echo "::error::DMG background image not found at ${background_image}."
+            exit 1
+          fi
 
           setfile="$(xcrun --find SetFile 2>/dev/null || true)"
           if [[ -z "${setfile}" ]]; then
@@ -138,28 +144,61 @@ jobs:
           fi
 
           rm -rf "${stage_dir}" "${dist_dir}" "${temp_dmg}" "${icon_mount_dir}"
-          mkdir -p "${stage_dir}" "${dist_dir}" "${icon_mount_dir}"
+          mkdir -p "${stage_dir}/.background" "${dist_dir}" "${icon_mount_dir}"
 
           ditto "${app_path}" "${stage_dir}/BatteryBack.app"
           ln -s /Applications "${stage_dir}/Applications"
+          cp "${background_image}" "${stage_dir}/.background/background.tiff"
           cp "${volume_icon}" "${stage_dir}/.VolumeIcon.icns"
 
           hdiutil create \
-            -volname "BatteryBack ${VERSION}" \
+            -volname "${volume_name}" \
             -srcfolder "${stage_dir}" \
             -fs HFS+ \
             -ov \
             -format UDRW \
+            -size 50m \
             "${temp_dmg}"
 
           hdiutil attach "${temp_dmg}" \
             -readwrite \
-            -nobrowse \
             -noverify \
             -noautoopen \
             -mountpoint "${icon_mount_dir}"
           mounted=1
 
+          osascript <<APPLESCRIPT || echo "::warning::Skipping Finder layout customization (osascript unavailable or denied)."
+          tell application "Finder"
+            tell disk "${volume_name}"
+              open
+              set current view of container window to icon view
+              set toolbar visible of container window to false
+              set statusbar visible of container window to false
+              set bounds of container window to {200, 120, 860, 548}
+              set viewOptions to the icon view options of container window
+              set arrangement of viewOptions to not arranged
+              set icon size of viewOptions to 128
+              set text size of viewOptions to 13
+              set background picture of viewOptions to file ".background:background.tiff"
+              set position of item "BatteryBack.app" of container window to {170, 190}
+              set position of item "Applications" of container window to {490, 190}
+              close
+              open
+              update without registering applications
+              delay 2
+            end tell
+          end tell
+          APPLESCRIPT
+
+          # Re-apply the custom volume icon after Finder's `update` command, because
+          # Finder on macOS 27 removes `.VolumeIcon.icns` and clears the custom-icon
+          # flag when updating a writable volume.
+          cp "${volume_icon}" "${icon_mount_dir}/.VolumeIcon.icns"
+
+          if [[ ! -f "${icon_mount_dir}/.background/background.tiff" ]]; then
+            echo "::error::.background/background.tiff was not copied into the temporary DMG."
+            exit 1
+          fi
           if [[ ! -f "${icon_mount_dir}/.VolumeIcon.icns" ]]; then
             echo "::error::.VolumeIcon.icns was not copied into the temporary DMG."
             exit 1
@@ -214,6 +253,11 @@ jobs:
 
           if [[ ! -L "${mount_dir}/Applications" || "$(readlink "${mount_dir}/Applications")" != "/Applications" ]]; then
             echo "::error::Expected /Applications symlink inside the DMG."
+            exit 1
+          fi
+
+          if [[ ! -f "${mount_dir}/.background/background.tiff" ]]; then
+            echo "::error::Expected .background/background.tiff inside the DMG."
             exit 1
           fi
 

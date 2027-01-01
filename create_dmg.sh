@@ -7,12 +7,18 @@ SCHEME="BatteryBack"
 CONFIGURATION="Release"
 PROJECT_PATH="$PROJECT_DIR/BatteryBack.xcodeproj"
 VOLUME_ICON="$PROJECT_DIR/packaging/VolumeIcon.icns"
+BACKGROUND_IMAGE="$PROJECT_DIR/packaging/background.tiff"
 BUILD_DIR="$PROJECT_DIR/build"
 DERIVED_DATA_PATH="$BUILD_DIR/DerivedData"
 STAGING_DIR="$BUILD_DIR/dmg-staging"
 
 if [ ! -f "$VOLUME_ICON" ]; then
     echo "Error: Volume icon not found at $VOLUME_ICON" >&2
+    exit 1
+fi
+
+if [ ! -f "$BACKGROUND_IMAGE" ]; then
+    echo "Error: DMG background image not found at $BACKGROUND_IMAGE" >&2
     exit 1
 fi
 
@@ -86,6 +92,9 @@ if [ -z "$MOUNT_DIR" ] || [ ! -d "$MOUNT_DIR" ]; then
     exit 1
 fi
 
+mkdir -p "$MOUNT_DIR/.background"
+cp "$BACKGROUND_IMAGE" "$MOUNT_DIR/.background/background.tiff"
+
 osascript <<APPLESCRIPT || echo "Warning: Skipping Finder layout customization (osascript unavailable or denied)."
 tell application "Finder"
     tell disk "$VOLUME_NAME"
@@ -93,13 +102,14 @@ tell application "Finder"
         set current view of container window to icon view
         set toolbar visible of container window to false
         set statusbar visible of container window to false
-        set bounds of container window to {200, 120, 740, 460}
+        set bounds of container window to {200, 120, 860, 548}
         set viewOptions to the icon view options of container window
         set arrangement of viewOptions to not arranged
-        set icon size of viewOptions to 112
+        set icon size of viewOptions to 128
         set text size of viewOptions to 13
-        set position of item "$APP_NAME.app" of container window to {140, 170}
-        set position of item "Applications" of container window to {400, 170}
+        set background picture of viewOptions to file ".background:background.tiff"
+        set position of item "$APP_NAME.app" of container window to {170, 190}
+        set position of item "Applications" of container window to {490, 190}
         close
         open
         update without registering applications
@@ -133,6 +143,10 @@ hdiutil verify "$FINAL_DMG"
 
 mkdir -p "$VERIFY_MOUNT_DIR"
 hdiutil attach "$FINAL_DMG" -nobrowse -readonly -mountpoint "$VERIFY_MOUNT_DIR" >/dev/null
+if [ ! -f "$VERIFY_MOUNT_DIR/.background/background.tiff" ]; then
+    echo "Error: Final DMG is missing .background/background.tiff." >&2
+    exit 1
+fi
 if [ ! -f "$VERIFY_MOUNT_DIR/.VolumeIcon.icns" ]; then
     echo "Error: Final DMG is missing .VolumeIcon.icns." >&2
     exit 1
