@@ -296,3 +296,81 @@ struct PowerControlsSignatureTests {
         }
     }
 }
+
+@Suite("StatusItemRenderKey")
+struct StatusItemRenderKeyTests {
+    @Test("ignores battery details that don't appear in the menu bar icon")
+    func ignoresNonVisibleTelemetry() {
+        let baseState = BatteryState(
+            percentage: 75,
+            isCharging: false,
+            isPluggedIn: false,
+            isCharged: false,
+            isLowPowerMode: false,
+            timeToEmptyMinutes: 240,
+            timeToFullMinutes: nil,
+            cycleCount: 50,
+            healthPercent: 98,
+            adapterWatts: nil,
+            currentCapacityMAh: 3800,
+            maxCapacityMAh: 5100,
+            designCapacityMAh: 5263,
+            hasBattery: true
+        )
+        let updatedTelemetry = BatteryState(
+            percentage: 75,
+            isCharging: false,
+            isPluggedIn: false,
+            isCharged: true,
+            isLowPowerMode: false,
+            timeToEmptyMinutes: 210,
+            timeToFullMinutes: 30,
+            cycleCount: 51,
+            healthPercent: 97,
+            adapterWatts: 70,
+            currentCapacityMAh: 3750,
+            maxCapacityMAh: 5090,
+            designCapacityMAh: 5263,
+            hasBattery: true
+        )
+
+        let baseKey = StatusItemRenderKey(
+            state: baseState,
+            showPercentage: true,
+            placement: .leading,
+            useStatusColors: true,
+            isDarkMenuBar: true
+        )
+        let updatedKey = StatusItemRenderKey(
+            state: updatedTelemetry,
+            showPercentage: true,
+            placement: .leading,
+            useStatusColors: true,
+            isDarkMenuBar: true
+        )
+
+        #expect(baseKey == updatedKey)
+    }
+
+    @Test("changes when any visible icon field, setting, or menu bar appearance changes")
+    func detectsVisibleChanges() {
+        let state = BatteryState(percentage: 75)
+        let base = StatusItemRenderKey(
+            state: state,
+            showPercentage: true,
+            placement: .leading,
+            useStatusColors: true,
+            isDarkMenuBar: true
+        )
+
+        #expect(base != StatusItemRenderKey(state: BatteryState(percentage: 74), showPercentage: true, placement: .leading, useStatusColors: true, isDarkMenuBar: true))
+        #expect(base != StatusItemRenderKey(state: BatteryState(percentage: 75, isCharging: true), showPercentage: true, placement: .leading, useStatusColors: true, isDarkMenuBar: true))
+        #expect(base != StatusItemRenderKey(state: BatteryState(percentage: 75, isPluggedIn: true), showPercentage: true, placement: .leading, useStatusColors: true, isDarkMenuBar: true))
+        #expect(base != StatusItemRenderKey(state: BatteryState(percentage: 75, isLowPowerMode: true), showPercentage: true, placement: .leading, useStatusColors: true, isDarkMenuBar: true))
+        #expect(base != StatusItemRenderKey(state: BatteryState(percentage: 75, hasBattery: false), showPercentage: true, placement: .leading, useStatusColors: true, isDarkMenuBar: true))
+        #expect(base != StatusItemRenderKey(state: state, showPercentage: false, placement: .leading, useStatusColors: true, isDarkMenuBar: true))
+        #expect(base != StatusItemRenderKey(state: state, showPercentage: true, placement: .trailing, useStatusColors: true, isDarkMenuBar: true))
+        #expect(base != StatusItemRenderKey(state: state, showPercentage: true, placement: .leading, useStatusColors: false, isDarkMenuBar: true))
+        #expect(base != StatusItemRenderKey(state: state, showPercentage: true, placement: .leading, useStatusColors: true, isDarkMenuBar: false))
+    }
+}
