@@ -59,3 +59,7 @@ You can also build and run the tests from Terminal:
 xcodebuild -project BatteryBack.xcodeproj -scheme BatteryBack -destination 'platform=macOS' build
 xcodebuild -project BatteryBack.xcodeproj -scheme BatteryBack -destination 'platform=macOS' test
 ```
+
+## License
+
+BatteryBack is released under the [MIT License](LICENSE).
