@@ -19,6 +19,17 @@
 - **Power and charging controls** — Toggle Low Power Mode, adjust Charge Limit, and toggle Optimized Battery Charging on supported Macs and macOS versions.
 - **Everyday controls** — Launch at Login and a shortcut to Battery Settings.
 
+## Planned Features
+
+- [ ] Apps using significant energy
+- [ ] High Power Mode for MacBook Pro
+- [ ] macOS 27 battery icon style with optional side percentage
+- [ ] Menu polish and animations
+- [ ] Menu customization (reorder and pin items)
+- [ ] More status color options (including green when charging)
+
+Have an idea or found a bug? Feel free to open an issue on [GitHub Issues](https://github.com/senppie/BatteryBack/issues).
+
 ## Requirements
 
 - macOS 27.0 or later
