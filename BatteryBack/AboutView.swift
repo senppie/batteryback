@@ -48,7 +48,7 @@ struct AboutView: View {
                     .monospacedDigit()
             }
 
-            Text("A macOS menu bar app that brings the classic battery icon and new ways to customise it.")
+            Text("A macOS menu bar app that brings back the classic battery icon, plus battery details and power controls.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
