@@ -2,6 +2,12 @@
   <img src="docs/app-icon.png" alt="BatteryBack app icon" width="128" height="128" />
   <h1>BatteryBack</h1>
   <p>A macOS menu bar app that brings back the classic battery icon, plus battery details and power controls.</p>
+  <p>
+    <a href="https://github.com/senppie/BatteryBack/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/senppie/BatteryBack/ci.yml?branch=main&style=flat-square&logo=github&label=build" alt="Build status" /></a>
+    <a href="https://github.com/senppie/BatteryBack/releases/latest"><img src="https://img.shields.io/github/v/release/senppie/BatteryBack?style=flat-square&label=release" alt="Latest release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/senppie/BatteryBack?style=flat-square&label=license&color=007ec6" alt="License" /></a>
+    <a href="#requirements"><img src="https://img.shields.io/badge/macOS-27%2B-000000?style=flat-square" alt="macOS 27+" /></a>
+  </p>
 </div>
 
 ---
