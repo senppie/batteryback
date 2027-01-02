@@ -12,6 +12,10 @@
 
 ---
 
+<p align="center">
+  <img src="docs/screenshot.png" alt="BatteryBack menu bar popover showing battery details, charging controls, and display settings" width="340" />
+</p>
+
 ## Features
 
 - **Classic menu bar icon** — Restores the classic rectangular battery icon with optional percentage text placed to the left or right, charging bolt and plug indicators, and status colors (yellow in Low Power Mode, red when unplugged at 20% or below).
