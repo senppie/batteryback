@@ -41,14 +41,6 @@ final class BatterySettings {
     }
 }
 
-/// Transparent, hit-test-ignored view pinned to the trailing edge of the status bar button
-/// so the popover anchor stays fixed horizontally when the percentage label toggles visibility.
-private final class PassthroughAnchorView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-}
-
 /// Manages the menu bar NSStatusItem, left-click popover, right-click context menu,
 /// and the About window without relying on SwiftUI MenuBarExtra.
 @MainActor
@@ -59,11 +51,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let settings = BatterySettings()
 
     private let statusItem: NSStatusItem
-    private let popoverAnchorView = PassthroughAnchorView()
     private let popover = NSPopover()
     private let contextMenu = NSMenu()
     private var aboutWindow: NSWindow?
     private var appearanceObservation: NSKeyValueObservation?
+    private weak var observedStatusItemWindow: NSWindow?
 
     override init() {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -81,14 +73,16 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         button.action = #selector(handleStatusItemClick(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
-        popoverAnchorView.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(popoverAnchorView)
-        NSLayoutConstraint.activate([
-            popoverAnchorView.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            popoverAnchorView.topAnchor.constraint(equalTo: button.topAnchor),
-            popoverAnchorView.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-            popoverAnchorView.widthAnchor.constraint(equalToConstant: 26)
-        ])
+        // Keep the popover centered on the full status bar button when it resizes or slides
+        // horizontally in the menu bar (for example, when toggling Show Percentage while open).
+        button.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleStatusItemPositionChange(_:)),
+            name: NSView.frameDidChangeNotification,
+            object: button
+        )
+        observeStatusItemWindowIfNeeded()
 
         appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
@@ -188,13 +182,55 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            observeStatusItemWindowIfNeeded()
             batteryMonitor.refresh()
             powerControls.clearError()
             powerControls.refresh()
             launchAtLogin.refreshStatus()
-            popover.show(relativeTo: popoverAnchorView.bounds, of: popoverAnchorView, preferredEdge: .minY)
+            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
+    }
+
+    private func observeStatusItemWindowIfNeeded() {
+        let currentWindow = statusItem.button?.window
+        guard currentWindow !== observedStatusItemWindow else { return }
+
+        if let previousWindow = observedStatusItemWindow {
+            NotificationCenter.default.removeObserver(
+                self,
+                name: NSWindow.didMoveNotification,
+                object: previousWindow
+            )
+            NotificationCenter.default.removeObserver(
+                self,
+                name: NSWindow.didResizeNotification,
+                object: previousWindow
+            )
+        }
+
+        observedStatusItemWindow = currentWindow
+        guard let window = currentWindow else { return }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleStatusItemPositionChange(_:)),
+            name: NSWindow.didMoveNotification,
+            object: window
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleStatusItemPositionChange(_:)),
+            name: NSWindow.didResizeNotification,
+            object: window
+        )
+    }
+
+    @objc private func handleStatusItemPositionChange(_ notification: Notification) {
+        guard popover.isShown, let button = statusItem.button, !button.bounds.isEmpty else { return }
+        // Assign positioningRect even when bounds itself is unchanged: when NSStatusBar slides
+        // the status item window horizontally after resizing, NSPopover does not always follow
+        // until positioningRect is written again.
+        popover.positioningRect = button.bounds
     }
 
     func menuDidClose(_ menu: NSMenu) {
