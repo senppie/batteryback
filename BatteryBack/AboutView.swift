@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 /// Compact About window displaying app icon, name, installed version,
-/// short description, and a link to the GitHub repository.
+/// short description, a link to the GitHub repository, and copyright.
 struct AboutView: View {
     private static let repositoryURL = URL(string: "https://github.com/senppie/BatteryBack")!
 
@@ -14,19 +14,19 @@ struct AboutView: View {
     }
 
     private var versionText: String {
-        let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-
-        switch (shortVersion, buildNumber) {
-        case let (version?, build?) where !version.isEmpty && !build.isEmpty:
-            return "Version \(version) (\(build))"
-        case let (version?, _) where !version.isEmpty:
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           !version.isEmpty {
             return "Version \(version)"
-        case let (_, build?) where !build.isEmpty:
-            return "Build \(build)"
-        default:
-            return "Version Unknown"
         }
+        return "Version Unknown"
+    }
+
+    private var copyrightText: String? {
+        guard let copyright = Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String,
+              !copyright.isEmpty else {
+            return nil
+        }
+        return copyright
     }
 
     var body: some View {
@@ -60,6 +60,14 @@ struct AboutView: View {
                     .font(.system(size: 12, weight: .medium))
             }
             .padding(.top, 4)
+
+            if let copyrightText {
+                Text(copyrightText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 2)
+            }
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 24)
