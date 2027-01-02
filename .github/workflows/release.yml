@@ -68,6 +68,16 @@ jobs:
       - name: Print Xcode version
         run: xcodebuild -version
 
+      - name: Build
+        run: |
+          xcodebuild \
+            -project BatteryBack.xcodeproj \
+            -scheme BatteryBack \
+            -destination 'platform=macOS' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
       - name: Run tests
         run: |
           xcodebuild \
