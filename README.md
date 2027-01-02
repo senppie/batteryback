@@ -1,28 +1,44 @@
-# BatteryBack
+<div align="center">
+  <img src="docs/app-icon.png" alt="BatteryBack app icon" width="128" height="128" />
+  <h1>BatteryBack</h1>
+  <p>A macOS menu bar app that brings back the classic battery icon, plus battery details and power controls.</p>
+</div>
 
-A macOS menu bar app that brings back the classic battery icon and more.
+---
+
+## Features
+
+- **Classic menu bar icon** — Restores the classic rectangular battery icon with optional percentage text placed to the left or right, charging bolt and plug indicators, and status colors (yellow in Low Power Mode, red when unplugged at 20% or below).
+- **Battery details** — Click the icon to see battery level, power source, time remaining or until full, health percentage, cycle count, adapter wattage, and current, maximum, and design capacities (mAh).
+- **Power and charging controls** — Toggle Low Power Mode, adjust Charge Limit, and toggle Optimized Battery Charging on supported Macs and macOS versions.
+- **Everyday controls** — Launch at Login and a shortcut to Battery Settings.
 
 ## Requirements
 
 - macOS 27.0 or later
-- Xcode 27 or later (only if building from source)
+- Xcode 27 or later *(only if building from source)*
 
 ## Download and Install
 
-1. Open the [Releases](https://github.com/senppie/batteryback/releases) page and download `BatteryBack-<version>.dmg` (and optionally `BatteryBack-<version>.dmg.sha256` to verify the download).
-2. *(Optional)* To verify the file wasn't altered, put both downloaded files in the same folder, open Terminal there, and run:
-   ```sh
-   shasum -a 256 -c BatteryBack-<version>.dmg.sha256
-   ```
-   You should see `OK`.
-3. Open `BatteryBack-<version>.dmg` and drag **BatteryBack** into **Applications**.
-4. Eject the BatteryBack disk image.
+1. Open the [Releases](https://github.com/senppie/BatteryBack/releases) page and download `BatteryBack-<version>.dmg` (and optionally `BatteryBack-<version>.dmg.sha256` to verify the download).
+2. Open `BatteryBack-<version>.dmg` and drag **BatteryBack** into **Applications**.
+3. Eject the BatteryBack disk image.
+
+> [!TIP]
+> **Optional: verify your download**
+>
+> To make sure the file wasn't altered, put both downloaded files in the same folder, open Terminal there, and run:
+>
+> ```sh
+> shasum -a 256 -c BatteryBack-<version>.dmg.sha256
+> ```
+>
+> You should see `OK`.
 
 ### First Launch (Unsigned App Warning)
 
-Because BatteryBack is distributed for free without a paid Apple Developer certificate, it is **not signed or notarized by Apple**. macOS will block it the first time you try to open it.
-
-To allow BatteryBack on your Mac:
+> [!WARNING]
+> Because BatteryBack is distributed for free without a paid Apple Developer certificate, it is **not signed or notarized by Apple**. macOS will block it the first time you try to open it. Do not turn off Gatekeeper system-wide—allow only this app using the steps below.
 
 1. Open **BatteryBack** from **Applications**. When macOS says it cannot verify the app, click **Done** (or **OK**).
 2. Open **System Settings** → **Privacy & Security**.
@@ -30,7 +46,7 @@ To allow BatteryBack on your Mac:
 4. Click **Open Anyway**.
 5. Confirm by clicking **Open** (and enter your Mac password if prompted).
 
-You only need to do this once per downloaded version. Do not turn off Gatekeeper system-wide.
+You only need to do this once per downloaded version.
 
 ## Build from Source
 
