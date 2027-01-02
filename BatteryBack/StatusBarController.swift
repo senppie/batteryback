@@ -41,6 +41,38 @@ final class BatterySettings {
     }
 }
 
+/// Captures only the inputs that affect the rendered menu bar icon so unchanged
+/// appearance notifications or popover-only telemetry ticks don't force a redraw.
+struct StatusItemRenderKey: Equatable {
+    let hasBattery: Bool
+    let percentage: Int
+    let isCharging: Bool
+    let isPluggedIn: Bool
+    let isLowPowerMode: Bool
+    let showPercentage: Bool
+    let placement: PercentagePlacement
+    let useStatusColors: Bool
+    let isDarkMenuBar: Bool
+
+    init(
+        state: BatteryState,
+        showPercentage: Bool,
+        placement: PercentagePlacement,
+        useStatusColors: Bool,
+        isDarkMenuBar: Bool
+    ) {
+        self.hasBattery = state.hasBattery
+        self.percentage = state.percentage
+        self.isCharging = state.isCharging
+        self.isPluggedIn = state.isPluggedIn
+        self.isLowPowerMode = state.isLowPowerMode
+        self.showPercentage = showPercentage
+        self.placement = placement
+        self.useStatusColors = useStatusColors
+        self.isDarkMenuBar = isDarkMenuBar
+    }
+}
+
 /// Manages the menu bar NSStatusItem, left-click popover, right-click context menu,
 /// and the About window without relying on SwiftUI MenuBarExtra.
 @MainActor
@@ -56,6 +88,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var aboutWindow: NSWindow?
     private var appearanceObservation: NSKeyValueObservation?
     private weak var observedStatusItemWindow: NSWindow?
+    private var lastRenderKey: StatusItemRenderKey?
+    private var lastAccessibilitySummary: String?
 
     override init() {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -152,15 +186,37 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         let isDarkMenuBar = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let state = batteryMonitor.state
-        let image = ClassicBatteryIconRenderer.renderMenuBarImage(
-            for: state,
-            showPercentage: settings.showPercentage,
-            placement: settings.placement,
-            useStatusColors: settings.useStatusColors,
+        let showPercentage = settings.showPercentage
+        let placement = settings.placement
+        let useStatusColors = settings.useStatusColors
+
+        let renderKey = StatusItemRenderKey(
+            state: state,
+            showPercentage: showPercentage,
+            placement: placement,
+            useStatusColors: useStatusColors,
             isDarkMenuBar: isDarkMenuBar
         )
-        button.image = image
-        button.setAccessibilityLabel(state.accessibilitySummary)
+
+        // Skip re-rendering and reassigning button.image when nothing visible changed.
+        // Reassigning button.image on repeated effectiveAppearance notifications triggers
+        // an AppKit layout/replicant redraw loop (~95% CPU on macOS 27).
+        if renderKey != lastRenderKey {
+            lastRenderKey = renderKey
+            button.image = ClassicBatteryIconRenderer.renderMenuBarImage(
+                for: state,
+                showPercentage: showPercentage,
+                placement: placement,
+                useStatusColors: useStatusColors,
+                isDarkMenuBar: isDarkMenuBar
+            )
+        }
+
+        let accessibilitySummary = state.accessibilitySummary
+        if accessibilitySummary != lastAccessibilitySummary {
+            lastAccessibilitySummary = accessibilitySummary
+            button.setAccessibilityLabel(accessibilitySummary)
+        }
     }
 
     @objc private func handleStatusItemClick(_ sender: NSStatusBarButton) {
