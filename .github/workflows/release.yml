@@ -122,6 +122,7 @@ jobs:
           dist_dir="${RUNNER_TEMP}/dist"
           temp_dmg="${RUNNER_TEMP}/BatteryBack-${VERSION}-temp.dmg"
           icon_mount_dir="${RUNNER_TEMP}/dmg-icon-mount"
+          dmg_venv="${RUNNER_TEMP}/dmg-venv"
           dmg_name="BatteryBack-${VERSION}.dmg"
           dmg_path="${dist_dir}/${dmg_name}"
           sha_name="${dmg_name}.sha256"
@@ -153,7 +154,7 @@ jobs:
             exit 1
           fi
 
-          rm -rf "${stage_dir}" "${dist_dir}" "${temp_dmg}" "${icon_mount_dir}"
+          rm -rf "${stage_dir}" "${dist_dir}" "${temp_dmg}" "${icon_mount_dir}" "${dmg_venv}"
           mkdir -p "${stage_dir}/.background" "${dist_dir}" "${icon_mount_dir}"
 
           ditto "${app_path}" "${stage_dir}/BatteryBack.app"
@@ -174,36 +175,65 @@ jobs:
             -readwrite \
             -noverify \
             -noautoopen \
+            -nobrowse \
             -mountpoint "${icon_mount_dir}"
           mounted=1
 
-          osascript <<APPLESCRIPT || echo "::warning::Skipping Finder layout customization (osascript unavailable or denied)."
-          tell application "Finder"
-            tell disk "${volume_name}"
-              open
-              set current view of container window to icon view
-              set toolbar visible of container window to false
-              set statusbar visible of container window to false
-              set bounds of container window to {200, 120, 860, 548}
-              set viewOptions to the icon view options of container window
-              set arrangement of viewOptions to not arranged
-              set icon size of viewOptions to 128
-              set text size of viewOptions to 13
-              set background picture of viewOptions to file ".background:background.tiff"
-              set position of item "BatteryBack.app" of container window to {170, 190}
-              set position of item "Applications" of container window to {490, 190}
-              close
-              open
-              update without registering applications
-              delay 2
-            end tell
-          end tell
-          APPLESCRIPT
+          # Write Finder's .DS_Store layout directly without AppleScript/Finder so
+          # headless CI runners always produce the configured background and icon layout.
+          # Do not write a pBBk bookmark record, which breaks DMG backgrounds on macOS 26.2+.
+          python3 -m venv "${dmg_venv}"
+          "${dmg_venv}/bin/pip" install --disable-pip-version-check --quiet 'ds-store==1.3.1' 'mac-alias==2.2.2'
+          "${dmg_venv}/bin/python3" - "${icon_mount_dir}" "${volume_name}" <<'PY'
+          import os
+          import sys
+          from ds_store import DSStore
+          from mac_alias import Alias
 
-          # Re-apply the custom volume icon after Finder's `update` command, because
-          # Finder on macOS 27 removes `.VolumeIcon.icns` and clears the custom-icon
-          # flag when updating a writable volume.
-          cp "${volume_icon}" "${icon_mount_dir}/.VolumeIcon.icns"
+          mount_dir, volume_name = sys.argv[1], sys.argv[2]
+          bg_path = os.path.join(mount_dir, ".background", "background.tiff")
+          ds_path = os.path.join(mount_dir, ".DS_Store")
+
+          alias = Alias.for_file(bg_path)
+          alias.volume.posix_path = f"/Volumes/{volume_name}".encode("utf-8")
+
+          bwsp = {
+              "ShowStatusBar": False,
+              "ShowToolbar": False,
+              "ShowTabView": False,
+              "ShowPathbar": False,
+              "ShowSidebar": False,
+              "ContainerShowSidebar": False,
+              "SidebarWidth": 0,
+              "WindowBounds": "{{200, 120}, {660, 428}}",
+          }
+
+          icvp = {
+              "viewOptionsVersion": 1,
+              "backgroundType": 2,
+              "backgroundColorRed": 1.0,
+              "backgroundColorGreen": 1.0,
+              "backgroundColorBlue": 1.0,
+              "backgroundImageAlias": alias.to_bytes(),
+              "gridOffsetX": 0.0,
+              "gridOffsetY": 0.0,
+              "gridSpacing": 100.0,
+              "arrangeBy": "none",
+              "showIconPreview": True,
+              "showItemInfo": False,
+              "labelOnBottom": True,
+              "textSize": 13.0,
+              "iconSize": 128.0,
+          }
+
+          with DSStore.open(ds_path, "w+") as d:
+              d["."]["vSrn"] = ("long", 1)
+              d["."]["icvl"] = ("type", b"icnv")
+              d["."]["bwsp"] = bwsp
+              d["."]["icvp"] = icvp
+              d["BatteryBack.app"]["Iloc"] = (170, 190)
+              d["Applications"]["Iloc"] = (490, 190)
+          PY
 
           if [[ ! -f "${icon_mount_dir}/.background/background.tiff" ]]; then
             echo "::error::.background/background.tiff was not copied into the temporary DMG."
@@ -213,8 +243,14 @@ jobs:
             echo "::error::.VolumeIcon.icns was not copied into the temporary DMG."
             exit 1
           fi
+          if [[ ! -f "${icon_mount_dir}/.DS_Store" ]]; then
+            echo "::error::.DS_Store was not written into the temporary DMG."
+            exit 1
+          fi
 
           "${setfile}" -a C "${icon_mount_dir}"
+          "${setfile}" -a V "${icon_mount_dir}/.background"
+          "${setfile}" -a V "${icon_mount_dir}/.VolumeIcon.icns"
           sync
 
           hdiutil detach "${icon_mount_dir}"
@@ -239,7 +275,9 @@ jobs:
           dmg_name="BatteryBack-${VERSION}.dmg"
           dmg_path="${dist_dir}/${dmg_name}"
           sha_name="${dmg_name}.sha256"
+          volume_name="BatteryBack ${VERSION}"
           mount_dir="${RUNNER_TEMP}/dmg-mount"
+          dmg_venv="${RUNNER_TEMP}/dmg-venv"
           mounted=0
 
           cleanup() {
@@ -275,6 +313,44 @@ jobs:
             echo "::error::Expected .VolumeIcon.icns inside the DMG."
             exit 1
           fi
+
+          if [[ ! -f "${mount_dir}/.DS_Store" ]]; then
+            echo "::error::Expected .DS_Store inside the DMG."
+            exit 1
+          fi
+
+          "${dmg_venv}/bin/python3" - "${mount_dir}/.DS_Store" "${volume_name}" <<'PY'
+          import sys
+          from ds_store import DSStore
+          from mac_alias import Alias
+
+          ds_path, volume_name = sys.argv[1], sys.argv[2]
+          with DSStore.open(ds_path, "r") as d:
+              assert d["."]["vSrn"] == (b"long", 1), d["."]["vSrn"]
+              assert d["."]["icvl"] == (b"type", b"icnv"), d["."]["icvl"]
+              bwsp = d["."]["bwsp"]
+              assert bwsp["WindowBounds"] == "{{200, 120}, {660, 428}}", bwsp
+              assert bwsp["ShowToolbar"] is False and bwsp["ShowStatusBar"] is False, bwsp
+              icvp = d["."]["icvp"]
+              assert icvp["backgroundType"] == 2, icvp
+              assert icvp["iconSize"] == 128.0 and icvp["textSize"] == 13.0, icvp
+              assert icvp["arrangeBy"] == "none", icvp
+              raw_alias = icvp["backgroundImageAlias"]
+              assert isinstance(raw_alias, bytes) and len(raw_alias) > 0
+              alias = Alias.from_bytes(raw_alias)
+              assert alias.volume.name == volume_name, repr(alias.volume.name)
+              assert alias.volume.posix_path == f"/Volumes/{volume_name}", repr(alias.volume.posix_path)
+              assert alias.target.filename == "background.tiff", repr(alias.target.filename)
+              assert alias.target.posix_path == "/.background/background.tiff", repr(alias.target.posix_path)
+              assert d["BatteryBack.app"]["Iloc"] == (170, 190), d["BatteryBack.app"]["Iloc"]
+              assert d["Applications"]["Iloc"] == (490, 190), d["Applications"]["Iloc"]
+              try:
+                  d["."]["pBBk"]
+              except KeyError:
+                  pass
+              else:
+                  raise AssertionError("Unexpected pBBk record in .DS_Store")
+          PY
 
           custom_icon_flag="$("${getfileinfo}" -aC "${mount_dir}")"
           if [[ "${custom_icon_flag}" != "1" ]]; then
