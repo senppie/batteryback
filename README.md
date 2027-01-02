@@ -28,8 +28,10 @@
 - [ ] Apps using significant energy
 - [ ] High Power Mode for MacBook Pro
 - [ ] macOS 27 battery icon style with optional side percentage
+- [ ] More battery and charger info (voltage, battery cells, adapter output, charging power, and adapter type such as wired) in a separate collapsible/pinnable section
+- [ ] Better menu organization and section groups (Overview, Battery & Charger Details, Power & Charging, Menu Bar Display, and App & Startup)
+- [ ] Menu customization (reorder, pin, and hide/remove sections for quick access, with a Customize menu to restore hidden sections instead of going into Advanced Settings)
 - [ ] Menu polish and animations
-- [ ] Menu customization (reorder and pin items)
 - [ ] More status color options (including green when charging)
 
 Have an idea or found a bug? Feel free to open an issue on [GitHub Issues](https://github.com/senppie/BatteryBack/issues).
